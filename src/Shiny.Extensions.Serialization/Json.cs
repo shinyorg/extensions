@@ -111,6 +111,9 @@ public static class Json
     /// <summary>
     /// Registers a callback that mutates <see cref="JsonSerializerOptions"/> before the
     /// serializer is used. Throws on mutating already-frozen options (e.g. after first use).
+    /// A registered context's own <c>[JsonSourceGenerationOptions]</c> (naming policy, string enums,
+    /// converters) are honored without this; it is for settings the contexts don't declare, and
+    /// what it sets wins over them.
     /// </summary>
     public static void Configure(Action<JsonSerializerOptions> configure)
     {
@@ -120,7 +123,7 @@ public static class Json
         {
             configurators.Add(configure);
             if (cached is DefaultJsonSerializer dj)
-                configure(dj.Options);
+                dj.Configure(configure);
         }
     }
 
@@ -172,7 +175,7 @@ public static class Json
     {
         var s = new DefaultJsonSerializer();
         foreach (var cfg in configurators)
-            cfg(s.Options);
+            s.Configure(cfg);
 
         // Sync the live chain to the currently registered resolvers, then add it ahead of the built-in
         // primitives in the options' resolver chain. From here on, resolvers added via AddResolver
@@ -188,9 +191,11 @@ public static class Json
     /// to a mutable, lock-free-readable snapshot of resolvers. Lets resolvers be registered after the
     /// options have been frozen (first use) without mutating the frozen chain.
     /// </summary>
-    sealed class MutableResolverChain : IJsonTypeInfoResolver
+    sealed class MutableResolverChain : IJsonTypeInfoResolver, IResolverSet
     {
         volatile IJsonTypeInfoResolver[] snapshot = Array.Empty<IJsonTypeInfoResolver>();
+
+        public IReadOnlyList<IJsonTypeInfoResolver> Resolvers => this.snapshot;
 
         public void Reset(IEnumerable<IJsonTypeInfoResolver> items)
             => this.snapshot = items.ToArray();
