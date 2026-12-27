@@ -14,17 +14,27 @@ public static class SerializerExtensions
     public const string JsonKey = "json";
 
 
+    // Present once a binary format was registered with asDefault: true. Until then JSON claims the unkeyed
+    // IBinarySerializer whenever it is registered, before or after other formats, so the outcome doesn't depend on order.
+    sealed class ExplicitBinaryDefault;
+
+
     /// <summary>
     /// Registers the shared JSON serializer (<see cref="Json.Default"/>) in DI: as <see cref="DefaultJsonSerializer"/>,
     /// as <see cref="IStringSerializer"/>, as the keyed <see cref="IBinarySerializer"/> <see cref="JsonKey"/>, and as the
-    /// unkeyed <see cref="IBinarySerializer"/> unless another binary format was made the default. Idempotent.
+    /// unkeyed <see cref="IBinarySerializer"/> unless a binary format was registered with <c>asDefault: true</c>
+    /// (in either order). Idempotent.
     /// </summary>
     public static IServiceCollection AddJsonSerialization(this IServiceCollection services)
     {
         services.TryAddSingleton<DefaultJsonSerializer>(_ => Json.Default);
         services.TryAddSingleton<IStringSerializer>(_ => Json.Default);
         services.TryAddKeyedSingleton<IBinarySerializer>(JsonKey, (_, _) => Json.Default);
-        services.TryAddSingleton<IBinarySerializer>(_ => Json.Default);
+
+        var explicitDefault = services.Any(d => d.ServiceType == typeof(ExplicitBinaryDefault));
+        if (!explicitDefault)
+            services.Replace(ServiceDescriptor.Singleton<IBinarySerializer>(_ => Json.Default));
+
         return services;
     }
 
@@ -32,10 +42,11 @@ public static class SerializerExtensions
     /// <summary>
     /// Adds a <see cref="JsonSerializerContext"/> to the shared serializer chain so its
     /// types can be (de)serialized in an AOT-compatible way. Ensures the JSON serializer is registered in DI.
+    /// <paramref name="declaredTypes"/>: see <see cref="Json.AddContext"/>.
     /// </summary>
-    public static IServiceCollection AddJsonContext(this IServiceCollection services, JsonSerializerContext context)
+    public static IServiceCollection AddJsonContext(this IServiceCollection services, JsonSerializerContext context, params Type[] declaredTypes)
     {
-        Json.AddContext(context);
+        Json.AddContext(context, declaredTypes);
         return services.AddJsonSerialization();
     }
 
@@ -77,9 +88,10 @@ public static class SerializerExtensions
 
 
     /// <summary>
-    /// Registers <paramref name="serializer"/> as the keyed <see cref="IBinarySerializer"/> <paramref name="key"/> and,
-    /// when <paramref name="asDefault"/>, as the unkeyed one (replacing JSON or any earlier default); otherwise only
-    /// when nothing else is the unkeyed one yet.
+    /// Registers <paramref name="serializer"/> as the keyed <see cref="IBinarySerializer"/> <paramref name="key"/>. With
+    /// <paramref name="asDefault"/> it is also the unkeyed one, replacing JSON or an earlier default, whatever is
+    /// registered afterwards. Without it, it is the unkeyed one only while there is no other: JSON, registered before
+    /// or after, takes that place.
     /// </summary>
     public static IServiceCollection AddBinarySerializer(this IServiceCollection services, string key, IBinarySerializer serializer, bool asDefault = false)
     {
@@ -88,7 +100,10 @@ public static class SerializerExtensions
 
         services.Replace(ServiceDescriptor.KeyedSingleton<IBinarySerializer>(key, serializer));
         if (asDefault)
+        {
             services.Replace(ServiceDescriptor.Singleton<IBinarySerializer>(serializer));
+            services.TryAddSingleton<ExplicitBinaryDefault>();
+        }
         else
             services.TryAddSingleton<IBinarySerializer>(serializer);
 

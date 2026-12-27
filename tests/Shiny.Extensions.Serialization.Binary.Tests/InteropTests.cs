@@ -167,6 +167,25 @@ public class InteropTests
     }
 
 
+    [Theory]
+    [InlineData(-5 * 60)]
+    [InlineData(0)]
+    [InlineData(5 * 60 + 30)]
+    public void MessagePack_DateTimeOffset_matches_MessagePack_CSharp(int offsetMinutes)
+    {
+        var value = new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.FromMinutes(offsetMinutes));
+
+        var ours = MsgPack.Default.Serialize(value);
+        var theirs = MessagePack.MessagePackSerializer.Serialize(value);
+
+        ours.ShouldBe(theirs);
+        MessagePack.MessagePackSerializer.Deserialize<DateTimeOffset>(ours).ShouldBe(value);
+        MessagePack.MessagePackSerializer.Deserialize<DateTimeOffset>(ours).Offset.ShouldBe(value.Offset);
+        MsgPack.Default.Deserialize<DateTimeOffset>(theirs).ShouldBe(value);
+        MsgPack.Default.Deserialize<DateTimeOffset>(theirs).Offset.ShouldBe(value.Offset);
+    }
+
+
     // -------------------------------------------------------------------- CBOR
 
     [Fact]

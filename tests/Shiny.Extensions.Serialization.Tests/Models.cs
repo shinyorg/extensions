@@ -62,6 +62,7 @@ public class UnknownType
 [JsonSerializable(typeof(SingleOnlyType))]
 [JsonSerializable(typeof(ForeignType))]
 [JsonSerializable(typeof(BoxedInt))]
+[JsonSerializable(typeof(GeneratedShared))]
 internal partial class AppJsonContext : JsonSerializerContext;
 
 
@@ -88,3 +89,22 @@ public class LateType
 {
     public string Data { get; set; } = "";
 }
+
+
+public class GeneratedShared
+{
+    public string Name { get; set; } = "";
+}
+
+
+public class GeneratedOuter
+{
+    public GeneratedShared Inner { get; set; } = new();
+}
+
+
+// Registered by the same module initializer as AppJsonContext; references GeneratedShared, which AppJsonContext declares
+[ShinyJsonContext]
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(GeneratedOuter))]
+internal partial class GeneratedCamelJsonContext : JsonSerializerContext;

@@ -46,12 +46,16 @@ public static class Json
 
 
     /// <summary>
-    /// Adds a <see cref="JsonSerializerContext"/> to the shared chain. Safe to call
-    /// from a <c>[ModuleInitializer]</c>, from DI extensions, or directly.
+    /// Adds a <see cref="JsonSerializerContext"/> to the shared chain. Safe to call from a <c>[ModuleInitializer]</c>,
+    /// from DI extensions, or directly. <paramref name="declaredTypes"/> are the types the context declares with
+    /// <c>[JsonSerializable]</c> (the <c>[ShinyJsonContext]</c> generator passes them): a context with its own options
+    /// then applies them to those types only, rather than to everything it has metadata for. Registering another
+    /// instance of an already registered context type (one built with different options) replaces the earlier one.
     /// </summary>
-    public static void AddContext(JsonSerializerContext context)
+    public static void AddContext(JsonSerializerContext context, params Type[] declaredTypes)
     {
         if (context is null) throw new ArgumentNullException(nameof(context));
+        ContextDeclarations.Declare(context, declaredTypes);
         AddResolver(context);
     }
 
@@ -67,13 +71,21 @@ public static class Json
 
         lock (syncLock)
         {
-            // Ignore duplicate registrations of the same resolver/context. The same singleton
-            // context or generated resolver can be installed from more than one path — a
-            // [ModuleInitializer], a DI extension, or a manual call.
-            foreach (var existing in resolvers)
+            // The same resolver can be installed from more than one path - a [ModuleInitializer], a DI extension, or a
+            // manual call - so repeats are ignored. Another instance of a registered context type is different: it was
+            // built with other options on purpose (new MyContext(options) after the module initializer's Default), so it
+            // replaces the earlier one. Other resolver types are generated singletons; a second instance is a repeat.
+            var index = resolvers.FindIndex(existing => existing.GetType() == resolver.GetType());
+            if (index >= 0)
             {
-                if (ReferenceEquals(existing, resolver) || existing.GetType() == resolver.GetType())
+                var existing = resolvers[index];
+                if (ReferenceEquals(existing, resolver) || resolver is not JsonSerializerContext)
                     return;
+
+                resolvers[index] = resolver;
+                liveChain.Replace(existing, resolver);
+                cached?.InvalidateResolution();
+                return;
             }
 
             resolvers.Add(resolver);
@@ -86,6 +98,7 @@ public static class Json
             // single resolver that was added to the options before they froze; it is consulted
             // at resolve-time, so newly registered resolvers still take effect afterwards.
             liveChain.Add(resolver);
+            cached?.InvalidateResolution();
         }
     }
 
@@ -180,6 +193,17 @@ public static class Json
 
         public void Reset(IEnumerable<IJsonTypeInfoResolver> items)
             => this.snapshot = items.ToArray();
+
+        public void Replace(IJsonTypeInfoResolver existing, IJsonTypeInfoResolver replacement)
+        {
+            var next = (IJsonTypeInfoResolver[])this.snapshot.Clone();
+            var index = Array.IndexOf(next, existing);
+            if (index >= 0)
+            {
+                next[index] = replacement;
+                this.snapshot = next;
+            }
+        }
 
         public void Add(IJsonTypeInfoResolver resolver)
         {

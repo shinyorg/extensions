@@ -176,13 +176,93 @@ public abstract class RoundTripTests
     [Fact]
     public void Missing_members_keep_their_defaults()
     {
-        // Address has the same "Id"-less shape: read only what PersonSummary has, from a document with only a name
-        var bytes = this.Serializer.Serialize(new PersonSummary { Name = "only name", Status = Status.Unknown });
+        // only "Owner" is present: everything else keeps its constructor default or initializer
+        var bytes = this.Serializer.Serialize(new OwnerOnly { Owner = "me" });
         var constructed = this.Serializer.Deserialize<Constructed>(bytes);
 
+        constructed.Owner.ShouldBe("me");
         constructed.Id.ShouldBeNull();                   // a constructor parameter without a default
         constructed.Retries.ShouldBe(3);                 // the parameter's own default
         constructed.Label.ShouldBe("default label");     // a setter that wasn't called keeps its initializer
+    }
+
+
+    [Fact]
+    public void A_missing_required_member_throws()
+    {
+        var bytes = this.Serializer.Serialize(new PersonSummary { Name = "no owner here" });
+        var ex = Should.Throw<SerializationFormatException>(() => this.Serializer.Deserialize<Constructed>(bytes));
+        ex.Message.ShouldContain("Owner");
+    }
+
+
+    [Fact]
+    public void Missing_init_members_keep_their_initializers()
+    {
+        var bytes = this.Serializer.Serialize(new PersonSummary { Name = "x" });
+        var settings = this.Serializer.Deserialize<Settings>(bytes);
+
+        settings.Retries.ShouldBe(3);
+        settings.Tags.ShouldBe(["default"]);
+        settings.Name.ShouldBe("x");
+
+        var full = this.RoundTrip(new Settings { Retries = 7, Tags = ["a", "b"], Name = "n" });
+        full.Retries.ShouldBe(7);
+        full.Tags.ShouldBe(["a", "b"]);
+    }
+
+
+    [Fact]
+    public void JsonInclude_non_public_members_round_trip()
+    {
+        var account = new Account { Note = "internal note", Secret = "s3cret" }.Deposit(12.5m).Bump().Bump().SetHidden("changed");
+        var back = this.RoundTrip(account);
+
+        back.Balance.ShouldBe(12.5m);         // private setter
+        back.Note.ShouldBe("internal note");   // internal property
+        back.RevealSecret().ShouldBe("s3cret"); // private getter
+        back.Version.ShouldBe(2);              // private field
+        back.Stamp.ShouldBe("fixed");          // readonly field: written, never assigned
+        back.Hidden.ShouldBe("untouched");     // public getter is written, but a private setter without [JsonInclude] is never used
+
+        var text = System.Text.Encoding.UTF8.GetString(this.Serializer.Serialize(account));
+        text.ShouldContain("stamp");
+        text.ShouldContain("Hidden");
+    }
+
+
+    [Fact]
+    public void Inherited_non_public_members_and_init()
+    {
+        var savings = (SavingsAccount)new SavingsAccount { Rate = 0.05 }.Deposit(100).Bump();
+        var back = this.RoundTrip(savings);
+
+        back.Balance.ShouldBe(100);
+        back.Version.ShouldBe(1);
+        back.Rate.ShouldBe(0.05);
+    }
+
+
+    [Fact]
+    public void Generic_types_with_init_and_private_members()
+    {
+        var envelope = new Envelope<Address> { Body = new Address("1 Main", "Toronto", 9), Kind = "mail" }.WithSequence(42);
+        var back = this.RoundTrip(envelope);
+
+        back.Body.ShouldBe(envelope.Body);
+        back.Kind.ShouldBe("mail");
+        back.Sequence.ShouldBe(42);
+    }
+
+
+    [Fact]
+    public void Structs_with_init_and_private_members()
+    {
+        var back = this.RoundTrip(new Dimensions { Width = 4 }.WithDepth(6));
+
+        back.Width.ShouldBe(4);
+        back.Height.ShouldBe(1);
+        back.Depth.ShouldBe(6);
     }
 
 

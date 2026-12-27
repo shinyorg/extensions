@@ -15,9 +15,13 @@ namespace Shiny.Impl;
 /// <remarks>
 /// A registered <see cref="JsonSerializerContext"/> that declares its own options
 /// (<c>[JsonSourceGenerationOptions(PropertyNamingPolicy = ...)]</c>, string enums, converters, ignore conditions)
-/// keeps them: its types, and collections of them, serialize exactly as they would through the context directly.
-/// Contexts that declare nothing share <see cref="Options"/>. Callbacks given to <see cref="Configure"/> apply to
-/// both, so an explicit configuration still wins.
+/// keeps them for the types it owns, and collections of them, when they are serialized at the top level. A context
+/// owns the types it declares with <c>[JsonSerializable]</c> (passed by the <c>[ShinyJsonContext]</c> generator, or to
+/// <see cref="AddContext"/>). A context registered without them owns any type it has metadata for, except primitives.
+/// Primitives and BCL value types always use the shared <see cref="Options"/>, so one context's converters can't
+/// change how a <c>DateTime</c> or <c>string</c> is stored. Contexts that declare nothing share <see cref="Options"/>.
+/// Callbacks given to <see cref="Configure"/> apply to both, so an explicit configuration still wins. A type nested
+/// inside another uses the options of the outermost type being serialized.
 /// </remarks>
 public class DefaultJsonSerializer : IStringSerializer, IBinarySerializer
 {
@@ -42,11 +46,16 @@ public class DefaultJsonSerializer : IStringSerializer, IBinarySerializer
 
 
     /// <summary>
-    /// Registers a <see cref="JsonSerializerContext"/> so its types can be
-    /// serialized/deserialized in an AOT-compatible way.
+    /// Registers a <see cref="JsonSerializerContext"/> so its types can be serialized in an AOT-compatible way.
+    /// <paramref name="declaredTypes"/> are the types it declares with <c>[JsonSerializable]</c>: when given, a context
+    /// that declares its own options applies them to those types (and collections of them) only.
     /// </summary>
-    public void AddContext(JsonSerializerContext context)
-        => this.AddResolver(context);
+    public void AddContext(JsonSerializerContext context, params Type[] declaredTypes)
+    {
+        if (context is null) throw new ArgumentNullException(nameof(context));
+        ContextDeclarations.Declare(context, declaredTypes);
+        this.AddResolver(context);
+    }
 
 
     /// <summary>
@@ -57,12 +66,17 @@ public class DefaultJsonSerializer : IStringSerializer, IBinarySerializer
     {
         if (configure is null) throw new ArgumentNullException(nameof(configure));
 
+        // applied to everything first, recorded only once that worked, and under the same lock that creates context
+        // options - so a context's options get each configuration exactly once, and a failed one never sticks
         lock (this.configurators)
-            this.configurators.Add(configure);
+        {
+            configure(this.Options);
+            foreach (var options in this.contextOptions.Values)
+                configure(options);
 
-        configure(this.Options);
-        foreach (var options in this.contextOptions.Values)
-            configure(options);
+            this.configurators.Add(configure);
+        }
+        this.InvalidateResolution();
     }
 
 
@@ -84,7 +98,12 @@ public class DefaultJsonSerializer : IStringSerializer, IBinarySerializer
         var chain = this.Options.TypeInfoResolverChain;
         var builtIn = chain.IndexOf(BuiltInJsonContext.Default);
         chain.Insert(builtIn < 0 ? chain.Count : builtIn, resolver);
+        this.InvalidateResolution();
     }
+
+
+    /// <summary>Forgets every resolved type, after the registered resolvers change.</summary>
+    internal void InvalidateResolution() => this.resolved.Clear();
 
 
     public string ContentType => "application/json";
@@ -208,48 +227,60 @@ public class DefaultJsonSerializer : IStringSerializer, IBinarySerializer
     }
 
 
-    readonly ConcurrentDictionary<Type, JsonTypeInfo> builtIns = new();
-    readonly ConcurrentDictionary<Type, JsonTypeInfo> contextTypeInfos = new();
+    // Every type's resolved metadata, whichever path found it: one lookup per call once warm.
+    // Cleared when resolvers or configuration change.
+    readonly ConcurrentDictionary<Type, JsonTypeInfo> resolved = new();
     readonly ConcurrentDictionary<JsonSerializerContext, JsonSerializerOptions> contextOptions = new();
     readonly List<Action<JsonSerializerOptions>> configurators = new();
 
     JsonTypeInfo GetRequiredTypeInfo(Type type)
     {
-        if (this.builtIns.TryGetValue(type, out var builtIn))
-            return builtIn;
+        if (this.resolved.TryGetValue(type, out var known))
+            return known;
 
-        if (this.contextTypeInfos.TryGetValue(type, out var fromContext))
-            return fromContext;
+        return this.resolved.GetOrAdd(type, this.Resolve(type));
+    }
 
+
+    JsonTypeInfo Resolve(Type type)
+    {
         var ownOptions = this.FindContextOptions(type);
         if (ownOptions is not null)
-            return this.contextTypeInfos.GetOrAdd(type, ownOptions.GetTypeInfo(type));
+        {
+            // a collection routed here through its element may not be something the context can build; then it falls
+            // through to the shared options and, failing those, the descriptive error below
+            var own = TryGetTypeInfo(ownOptions, type);
+            if (own is not null)
+                return own;
+        }
 
-        JsonTypeInfo? typeInfo = null;
+        // The built-in context is already on the chain; the fallback only catches a configurator that replaced
+        // Options.TypeInfoResolver outright, so primitives still work without the app registering anything.
+        var typeInfo = TryGetTypeInfo(this.Options, type)
+            ?? ((IJsonTypeInfoResolver)BuiltInJsonContext.Default).GetTypeInfo(type, this.Options);
+
+        return typeInfo ?? throw new InvalidOperationException(
+            $"No JsonTypeInfo registered for type '{type.FullName}'. " +
+            $"Register a JsonSerializerContext containing this type via services.AddJsonContext(...), " +
+            $"add [ShinyJsonInclude] to opt in collection support, or call Shiny.Json.AddContext/AddResolver."
+        );
+    }
+
+
+    static JsonTypeInfo? TryGetTypeInfo(JsonSerializerOptions options, Type type)
+    {
         try
         {
-            typeInfo = this.Options.GetTypeInfo(type);
+            return options.GetTypeInfo(type);
         }
-        catch (InvalidOperationException) { }
-        catch (NotSupportedException) { }
-
-        // The built-in context is already on the chain; this only catches a configurator that replaced
-        // Options.TypeInfoResolver outright, so primitives still work without the app registering anything.
-        if (typeInfo == null)
+        catch (InvalidOperationException)
         {
-            typeInfo = ((IJsonTypeInfoResolver)BuiltInJsonContext.Default).GetTypeInfo(type, this.Options);
-            if (typeInfo != null)
-                typeInfo = this.builtIns.GetOrAdd(type, typeInfo);
+            return null;
         }
-
-        if (typeInfo == null)
-            throw new InvalidOperationException(
-                $"No JsonTypeInfo registered for type '{type.FullName}'. " +
-                $"Register a JsonSerializerContext containing this type via services.AddJsonContext(...), " +
-                $"add [ShinyJsonInclude] to opt in collection support, or call Shiny.Json.AddContext/AddResolver."
-            );
-
-        return typeInfo;
+        catch (NotSupportedException)
+        {
+            return null;
+        }
     }
 
 
@@ -260,30 +291,62 @@ public class DefaultJsonSerializer : IStringSerializer, IBinarySerializer
     // camel-cased items is camel-cased too.
     JsonSerializerOptions? FindContextOptions(Type type)
     {
+        // primitives and BCL value types always use the shared options: a context reaches them transitively (every
+        // context with a DateTime property has DateTime metadata), and its converters must not change how they're stored
+        if (IsBuiltIn(type))
+            return null;
+
         var owner = this.FindOwningContext(type);
         if (owner is null)
         {
             var element = ElementTypeOf(type);
-            if (element is not null)
+            if (element is not null && !IsBuiltIn(element))
                 owner = this.FindOwningContext(element);
         }
 
         if (owner is null || !DeclaresOwnOptions(owner))
             return null;
 
-        return this.contextOptions.GetOrAdd(owner, this.CreateContextOptions);
+        if (this.contextOptions.TryGetValue(owner, out var existing))
+            return existing;
+
+        // created and added under the lock Configure takes, so none of its configurations is missed or doubled
+        lock (this.configurators)
+        {
+            if (!this.contextOptions.TryGetValue(owner, out existing))
+            {
+                existing = this.CreateContextOptions(owner);
+                this.contextOptions[owner] = existing;
+            }
+            return existing;
+        }
     }
 
 
+    // A context that declared its types owns exactly those, wherever it sits in the chain. One registered without them
+    // owns what it has metadata for, but only when no context declared the type: metadata also covers everything a
+    // context merely references, so declarations decide first and registration order can't.
     JsonSerializerContext? FindOwningContext(Type type)
     {
-        foreach (var resolver in this.Resolvers())
+        JsonSerializerContext? undeclared = null;
+        foreach (var context in this.Resolvers().OfType<JsonSerializerContext>())
         {
-            if (resolver is JsonSerializerContext context && context.GetTypeInfo(type) is not null)
-                return context;
+            var declared = ContextDeclarations.Of(context);
+            if (declared is not null)
+            {
+                if (declared.Contains(type))
+                    return context;
+            }
+            else if (undeclared is null && context.GetTypeInfo(type) is not null)
+            {
+                undeclared = context;
+            }
         }
-        return null;
+        return undeclared;
     }
+
+
+    static bool IsBuiltIn(Type type) => BuiltInJsonContext.Default.GetTypeInfo(type) is not null;
 
 
     IEnumerable<IJsonTypeInfoResolver> Resolvers()
@@ -316,11 +379,10 @@ public class DefaultJsonSerializer : IStringSerializer, IBinarySerializer
         foreach (var resolver in this.Options.TypeInfoResolverChain)
             options.TypeInfoResolverChain.Add(resolver);
 
-        lock (this.configurators)
-        {
-            foreach (var configure in this.configurators)
-                configure(options);
-        }
+        // called under the configurators lock (FindContextOptions)
+        foreach (var configure in this.configurators)
+            configure(options);
+
         return options;
     }
 
@@ -366,6 +428,26 @@ public class DefaultJsonSerializer : IStringSerializer, IBinarySerializer
         }
         return null;
     }
+}
+
+
+/// <summary>
+/// The types each context type declares with <c>[JsonSerializable]</c>, as the <c>[ShinyJsonContext]</c> generator (or a
+/// caller of AddContext) supplies them. Keyed by the context's type: the declarations belong to the class, so every
+/// instance of it - <c>Default</c> or one built with other options - shares them.
+/// </summary>
+internal static class ContextDeclarations
+{
+    static readonly ConcurrentDictionary<Type, HashSet<Type>> declarations = new();
+
+    public static void Declare(JsonSerializerContext context, Type[]? types)
+    {
+        if (types is { Length: > 0 })
+            declarations[context.GetType()] = new HashSet<Type>(types);
+    }
+
+    public static HashSet<Type>? Of(JsonSerializerContext context)
+        => declarations.TryGetValue(context.GetType(), out var types) ? types : null;
 }
 
 

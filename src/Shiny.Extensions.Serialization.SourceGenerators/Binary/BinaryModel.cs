@@ -135,8 +135,17 @@ sealed class MemberModel
     /// <summary>A public setter (not init): assigned after construction, only when the data had it.</summary>
     public bool CanSet { get; set; }
 
-    /// <summary>init or required: assigned in the object initializer.</summary>
+    /// <summary>required: assigned in the object initializer, and missing data is an error.</summary>
     public bool InInitializer { get; set; }
+
+    /// <summary>The member is <c>required</c>: reading data without it throws, as System.Text.Json does.</summary>
+    public bool IsRequired { get; set; }
+
+    /// <summary>
+    /// How generated code reaches a member it can't name directly - an init accessor after construction, or a
+    /// [JsonInclude] non-public getter, setter or field - through [UnsafeAccessor]. Null when it can name it.
+    /// </summary>
+    public AccessorModel? Accessor { get; set; }
 
     /// <summary>Set by a constructor parameter.</summary>
     public int ConstructorIndex { get; set; } = -1;
@@ -154,7 +163,38 @@ sealed class MemberModel
     /// <summary>Its position among the object's locals: <c>__v{Index}</c>, <c>__h{Index}</c>.</summary>
     public int Index { get; set; }
 
-    public bool IsRead => this.CanSet || this.InInitializer || this.ConstructorIndex >= 0;
+    public bool IsRead => this.CanSet || this.InInitializer || this.ConstructorIndex >= 0 || this.Accessor?.Set is not null || this.Accessor?.Field is { CanSet: true };
+}
+
+
+/// <summary>
+/// [UnsafeAccessor] stubs for one member, emitted in a nested holder class. Accessors on a generic type must sit in a
+/// generic class with matching type parameters, so for one the holder is generic and is called with the type arguments.
+/// </summary>
+sealed class AccessorModel
+{
+    /// <summary>The type declaring the member, as the accessor names it (open, with the holder's type parameters).</summary>
+    public string DeclaringType { get; set; } = "";
+
+    /// <summary>The member's type in the same terms.</summary>
+    public string ValueType { get; set; } = "";
+
+    /// <summary><c>&lt;T, TKey&gt;</c> on the holder, or empty.</summary>
+    public string TypeParameters { get; set; } = "";
+
+    /// <summary><c>&lt;global::Ns.Person, int&gt;</c> where the holder is called, or empty.</summary>
+    public string TypeArguments { get; set; } = "";
+
+    public bool DeclaringIsValueType { get; set; }
+
+    /// <summary>The getter method (<c>get_X</c>) when it isn't public.</summary>
+    public string? Get { get; set; }
+
+    /// <summary>The setter method (<c>set_X</c>): an init accessor, or a [JsonInclude] non-public setter.</summary>
+    public string? Set { get; set; }
+
+    /// <summary>A [JsonInclude] non-public field.</summary>
+    public (string Name, bool CanSet)? Field { get; set; }
 }
 
 

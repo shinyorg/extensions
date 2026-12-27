@@ -53,6 +53,37 @@ public class DiTests
 
 
     [Fact]
+    public void Json_is_the_default_whichever_order_formats_are_added()
+    {
+        var formatFirst = new ServiceCollection()
+            .AddCborSerialization()
+            .AddJsonSerialization()
+            .BuildServiceProvider();
+        formatFirst.GetRequiredService<IBinarySerializer>().ShouldBeSameAs(Json.Default);
+
+        var jsonFirst = new ServiceCollection()
+            .AddJsonSerialization()
+            .AddCborSerialization()
+            .BuildServiceProvider();
+        jsonFirst.GetRequiredService<IBinarySerializer>().ShouldBeSameAs(Json.Default);
+    }
+
+
+    [Fact]
+    public void An_explicit_default_survives_json_registered_afterwards()
+    {
+        var services = new ServiceCollection()
+            .AddBsonSerialization(asDefault: true)
+            .AddJsonSerialization();
+
+        var provider = services.BuildServiceProvider();
+        provider.GetRequiredService<IBinarySerializer>().ShouldBeSameAs(Bson.Default);
+        provider.GetRequiredKeyedService<IBinarySerializer>(SerializerExtensions.JsonKey).ShouldBeSameAs(Json.Default);
+        services.Count(d => d.ServiceType == typeof(IBinarySerializer) && !d.IsKeyedService).ShouldBe(1);
+    }
+
+
+    [Fact]
     public void Registering_twice_is_harmless()
     {
         var services = new ServiceCollection().AddCborSerialization().AddCborSerialization();

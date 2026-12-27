@@ -122,6 +122,7 @@ static class BinaryEmitter
         {
             sb.AppendLine();
             ReadObject(sb, f, model);
+            Accessors(sb, model);
         }
 
         sb.AppendLine("    }");
@@ -208,7 +209,7 @@ static class BinaryEmitter
             sb.AppendLine($"            if (discriminatorKey != null) {f.Ns}.BsonPolymorphism.WriteDiscriminator(writer, discriminatorKey, discriminator);");
             foreach (var member in written)
             {
-                var write = $"{f.Ns}.BsonCodecs<{member.Type}>.Instance.Write(writer, {Literal(member.WireName)}, value.{member.ClrName});";
+                var write = $"{f.Ns}.BsonCodecs<{member.Type}>.Instance.Write(writer, {Literal(member.WireName)}, {Get(member)});";
                 var condition = Condition(member);
                 sb.AppendLine(condition is null ? $"            {write}" : $"            if ({condition}) {write}");
             }
@@ -225,7 +226,7 @@ static class BinaryEmitter
             sb.AppendLine($"            if (discriminatorKey != null) {{ writer.{f.WriteKey}(discriminatorKey); {f.Ns}.{f.Format}Polymorphism.WriteDiscriminator(writer, discriminator); }}");
             foreach (var member in written)
             {
-                var write = $"writer.{f.WriteKey}({Literal(member.WireName)}); {f.Ns}.{f.Format}Codecs<{member.Type}>.Instance.Write(writer, value.{member.ClrName});";
+                var write = $"writer.{f.WriteKey}({Literal(member.WireName)}); {f.Ns}.{f.Format}Codecs<{member.Type}>.Instance.Write(writer, {Get(member)});";
                 var condition = Condition(member);
                 sb.AppendLine(condition is null ? $"            {write}" : $"            if ({condition}) {{ {write} }}");
             }
@@ -238,10 +239,56 @@ static class BinaryEmitter
 
     static string? Condition(MemberModel member) => member.IgnoreCondition switch
     {
-        3 when member.IsReferenceOrNullable => $"!(value.{member.ClrName} is null)",
-        2 => $"!global::System.Collections.Generic.EqualityComparer<{member.Type}>.Default.Equals(value.{member.ClrName}, default({member.Type}))",
+        3 when member.IsReferenceOrNullable => $"!({Get(member)} is null)",
+        2 => $"!global::System.Collections.Generic.EqualityComparer<{member.Type}>.Default.Equals({Get(member)}, default({member.Type}))",
         _ => null
     };
+
+
+    // ---------------------------------------------------------------- accessors
+
+    static string Holder(MemberModel member) => $"__Access_{member.ClrName}{member.Accessor!.TypeArguments}";
+
+    static string Target(MemberModel member, string instance) => member.Accessor!.DeclaringIsValueType ? $"ref {instance}" : instance;
+
+    // The member's value on the object being written
+    static string Get(MemberModel member) => member.Accessor switch
+    {
+        { Get: not null } => $"{Holder(member)}.Get({Target(member, "value")})",
+        { Field: not null } => $"{Holder(member)}.Field({Target(member, "value")})",
+        _ => $"value.{member.ClrName}"
+    };
+
+
+    static void Accessors(StringBuilder sb, ObjectModel model)
+    {
+        const string attribute = "global::System.Runtime.CompilerServices.UnsafeAccessor(global::System.Runtime.CompilerServices.UnsafeAccessorKind";
+        foreach (var member in model.Members.Where(m => m.Accessor is not null))
+        {
+            var a = member.Accessor!;
+            var target = a.DeclaringIsValueType ? $"ref {a.DeclaringType}" : a.DeclaringType;
+
+            sb.AppendLine();
+            sb.AppendLine($"        private static class __Access_{member.ClrName}{a.TypeParameters}");
+            sb.AppendLine("        {");
+            if (a.Get is not null)
+            {
+                sb.AppendLine($"            [{attribute}.Method, Name = {Literal(a.Get)})]");
+                sb.AppendLine($"            public static extern {a.ValueType} Get({target} obj);");
+            }
+            if (a.Set is not null)
+            {
+                sb.AppendLine($"            [{attribute}.Method, Name = {Literal(a.Set)})]");
+                sb.AppendLine($"            public static extern void Set({target} obj, {a.ValueType} value);");
+            }
+            if (a.Field is { } field)
+            {
+                sb.AppendLine($"            [{attribute}.Field, Name = {Literal(field.Name)})]");
+                sb.AppendLine($"            public static extern ref {a.ValueType} Field({target} obj);");
+            }
+            sb.AppendLine("        }");
+        }
+    }
 
 
     // ---------------------------------------------------------------- reading
@@ -375,11 +422,20 @@ static class BinaryEmitter
         // Build: constructor arguments, then init/required members in the initializer, then setters only for what came
         var arguments = string.Join(", ", model.ConstructorParameters.Select(p =>
             p.DefaultValue is null ? $"__v{p.Index}" : $"(__h{p.Index} ? __v{p.Index} : {p.DefaultValue})"));
+        foreach (var member in read.Where(m => m.IsRequired))
+            sb.AppendLine($"            if (!__h{member.Index}) throw new global::Shiny.Serialization.SerializationFormatException({Literal($"Required member '{member.WireName}' of {model.Name.Replace("global::", "")} is missing.")});");
+
         var initializers = read.Where(m => m.InInitializer).Select(m => $"{m.ClrName} = __v{m.Index}").ToList();
         var initializer = initializers.Count == 0 ? "" : " { " + string.Join(", ", initializers) + " }";
         sb.AppendLine($"            var __obj = new {model.Name}({arguments}){initializer};");
         foreach (var member in read.Where(m => m.CanSet))
             sb.AppendLine($"            if (__h{member.Index}) __obj.{member.ClrName} = __v{member.Index};");
+
+        // init accessors after construction (so an absent one keeps its initializer), and [JsonInclude] non-public ones
+        foreach (var member in read.Where(m => m.Accessor is { Set: not null }))
+            sb.AppendLine($"            if (__h{member.Index}) {Holder(member)}.Set({Target(member, "__obj")}, __v{member.Index});");
+        foreach (var member in read.Where(m => m.Accessor is { Field.CanSet: true }))
+            sb.AppendLine($"            if (__h{member.Index}) {Holder(member)}.Field({Target(member, "__obj")}) = __v{member.Index};");
 
         sb.AppendLine("            return __obj;");
         sb.AppendLine("        }");

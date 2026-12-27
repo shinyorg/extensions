@@ -145,3 +145,138 @@ public class SharedContextOptionsTests
         Json.Default.Serialize(new AutoType { Title = "x" }).ShouldContain("\"Title\":\"x\"");
     }
 }
+
+
+// ---------- ownership: declared types, primitives, and which context wins ----------
+
+public class Shared
+{
+    public string SharedName { get; set; } = "";
+}
+
+
+public class Outer
+{
+    public Shared Inner { get; set; } = new();
+    public DateTime At { get; set; }
+}
+
+
+public sealed class EpochDateTimeConverter : JsonConverter<DateTime>
+{
+    public override DateTime Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        => DateTime.UnixEpoch.AddSeconds(reader.GetInt64());
+
+    public override void Write(Utf8JsonWriter writer, DateTime value, JsonSerializerOptions options)
+        => writer.WriteNumberValue((long)(value - DateTime.UnixEpoch).TotalSeconds);
+}
+
+
+// camelCase and epoch dates - and, through Outer, metadata for Shared, DateTime and string too
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, Converters = new[] { typeof(EpochDateTimeConverter) })]
+[JsonSerializable(typeof(Outer))]
+public partial class EpochOuterJsonContext : JsonSerializerContext;
+
+
+[JsonSerializable(typeof(Shared))]
+public partial class PlainSharedJsonContext : JsonSerializerContext;
+
+
+public class OwnershipTests
+{
+    static readonly DateTime When = new(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+
+
+    [Fact(DisplayName = "Json - a context's converters never take over primitives it merely references")]
+    public void Primitives_AreNotOwnedByAContext()
+    {
+        var serializer = new DefaultJsonSerializer();
+        serializer.AddContext(EpochOuterJsonContext.Default);
+
+        // the context's own type gets its converter and naming policy...
+        serializer.Serialize(new Outer { At = When }).ShouldContain("\"at\":1767323045");
+
+        // ...but a DateTime or string stored on its own is untouched (what Shiny.Stores writes)
+        serializer.Serialize(When).ShouldBe("\"2026-01-02T03:04:05Z\"");
+        serializer.Deserialize<DateTime>("\"2026-01-02T03:04:05Z\"").ShouldBe(When);
+        serializer.Serialize("text").ShouldBe("\"text\"");
+        serializer.Serialize<DateTime?>(When).ShouldBe("\"2026-01-02T03:04:05Z\"");
+    }
+
+
+    [Fact(DisplayName = "Json - a type belongs to the context that declares it, not one that references it")]
+    public void DeclaredContext_OwnsItsType()
+    {
+        var serializer = new DefaultJsonSerializer();
+        serializer.AddContext(EpochOuterJsonContext.Default, typeof(Outer));     // registered first, references Shared
+        serializer.AddContext(PlainSharedJsonContext.Default, typeof(Shared));
+
+        serializer.Serialize(new Shared { SharedName = "s" }).ShouldBe("{\"SharedName\":\"s\"}");
+        serializer.Serialize(new Outer()).ShouldContain("\"inner\":");
+    }
+
+
+    [Fact(DisplayName = "Json - a declaring context wins over an earlier one registered without declarations")]
+    public void Declarations_BeatRegistrationOrder()
+    {
+        var serializer = new DefaultJsonSerializer();
+        serializer.AddContext(EpochOuterJsonContext.Default);                    // no declarations, registered first
+        serializer.AddContext(PlainSharedJsonContext.Default, typeof(Shared));
+
+        serializer.Serialize(new Shared { SharedName = "s" }).ShouldBe("{\"SharedName\":\"s\"}");
+    }
+
+
+    [Fact(DisplayName = "Json - [ShinyJsonContext] registers the types each context declares")]
+    public void Generator_PassesDeclaredTypes()
+    {
+        // GeneratedCamelJsonContext references GeneratedShared, which plain AppJsonContext declares; both register
+        // through the same module initializer, so only the declarations make the outcome deterministic
+        Json.Default.Serialize(new GeneratedShared { Name = "g" }).ShouldBe("{\"Name\":\"g\"}");
+        Json.Default.Serialize(new GeneratedOuter { Inner = new() { Name = "g" } }).ShouldBe("{\"inner\":{\"name\":\"g\"}}");
+    }
+
+
+    [Fact(DisplayName = "Json - a collection a context can't build falls back to the descriptive error")]
+    public void UnbuildableCollection_ThrowsInvalidOperation()
+    {
+        var serializer = new DefaultJsonSerializer();
+        serializer.AddContext(CamelWireJsonContext.Default);
+
+        var ex = Should.Throw<InvalidOperationException>(() => serializer.Serialize(new HashSet<WireItem>()));
+        ex.Message.ShouldContain("No JsonTypeInfo registered");
+    }
+
+
+    [Fact(DisplayName = "Json - resolution is cached, and a context added later is still seen")]
+    public void Cache_IsInvalidatedByNewContexts()
+    {
+        var serializer = new DefaultJsonSerializer();
+        serializer.AddContext(PlainJsonContext.Default);
+        Should.Throw<InvalidOperationException>(() => serializer.Serialize(new Shared()));
+
+        serializer.AddContext(PlainSharedJsonContext.Default, typeof(Shared));
+        serializer.Serialize(new Shared { SharedName = "late" }).ShouldContain("late");
+        serializer.GetTypeInfo(typeof(Shared)).ShouldBeSameAs(serializer.GetTypeInfo(typeof(Shared)));
+    }
+}
+
+
+[Collection("ShinyJson")]
+public class ContextReplacementTests
+{
+    [Fact(DisplayName = "Json - another instance of a registered context type replaces it")]
+    public void SecondInstance_ReplacesTheFirst()
+    {
+        using var scope = Json.CreateTestScope();
+        Json.AddContext(PlainJsonContext.Default);
+        Json.Default.Serialize(new PlainItem { PlainValue = "v" }).ShouldBe("{\"PlainValue\":\"v\"}");
+
+        Json.AddContext(new PlainJsonContext(new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower }));
+        Json.Default.Serialize(new PlainItem { PlainValue = "v" }).ShouldBe("{\"plain_value\":\"v\"}");
+
+        // the very same instance again is just a repeat
+        Json.AddContext(PlainJsonContext.Default);
+        Json.AddContext(PlainJsonContext.Default);
+    }
+}

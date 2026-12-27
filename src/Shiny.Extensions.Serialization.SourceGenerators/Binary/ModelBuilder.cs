@@ -201,8 +201,7 @@ sealed class ModelBuilder
                 };
             }
 
-            var ns = named.ContainingNamespace?.ToDisplayString() ?? "";
-            if (named.IsTupleType || ns == "System" || ns.StartsWith("System.", StringComparison.Ordinal))
+            if (named.IsTupleType || IsBcl(named))
             {
                 this.Unsupported(type, location, owner, "this generic BCL type has no binary codec; use an array, a List<T>, a set or a dictionary");
                 return null;
@@ -212,6 +211,14 @@ sealed class ModelBuilder
         if (named.TypeKind == TypeKind.Delegate)
         {
             this.Unsupported(type, location, owner, "delegates have no serialized form");
+            return null;
+        }
+
+        // Any other BCL type (Int128, Half, nint, BigInteger, Version, IPAddress...) has no built-in codec, and generating
+        // one from its public members would write an empty map and read back zero - so say so instead
+        if (IsBcl(named))
+        {
+            this.Unsupported(type, location, owner, "this BCL type has no binary codec; store it as a supported type (a string, long or byte[]) or mark the member [JsonIgnore]");
             return null;
         }
 
@@ -417,26 +424,69 @@ sealed class ModelBuilder
 
     MemberModel? Member(ISymbol symbol, INamedTypeSymbol owner, Location? location)
     {
-        if (symbol.IsStatic || symbol.IsImplicitlyDeclared || symbol.DeclaredAccessibility != Accessibility.Public)
+        if (symbol.IsStatic || symbol.IsImplicitlyDeclared)
+            return null;
+
+        // System.Text.Json's rules: public members, plus non-public ones marked [JsonInclude]; fields only with [JsonInclude]
+        var include = HasAttribute(symbol, JsonNamespace + "JsonIncludeAttribute");
+        var isPublic = symbol.DeclaredAccessibility == Accessibility.Public;
+        if (!isPublic && !include)
             return null;
 
         ITypeSymbol type;
-        bool canRead, canSet, inInitializer;
+        bool canRead, canSet = false, inInitializer = false, isRequired = false;
+        string? get = null, set = null;
+        (string Name, bool CanSet)? field = null;
         switch (symbol)
         {
-            case IPropertySymbol property when !property.IsIndexer && property.GetMethod?.DeclaredAccessibility == Accessibility.Public:
+            case IPropertySymbol { IsIndexer: false, GetMethod: { } getter } property:
+                var getterPublic = isPublic && getter.DeclaredAccessibility == Accessibility.Public;
+                if (!getterPublic && !include)
+                    return null;
+
                 type = property.Type;
                 canRead = true;
-                var setter = property.SetMethod is { DeclaredAccessibility: Accessibility.Public } ? property.SetMethod : null;
-                canSet = setter is { IsInitOnly: false } && !property.IsRequired;
-                inInitializer = property.IsRequired || setter is { IsInitOnly: true };
+                if (!getterPublic)
+                    get = getter.Name;
+
+                var setter = property.SetMethod;
+                var setterPublic = setter is not null && isPublic && setter.DeclaredAccessibility == Accessibility.Public;
+                if (property.IsRequired)
+                {
+                    inInitializer = true;
+                    isRequired = true;
+                }
+                else if (setter is { IsInitOnly: true } && (setterPublic || include))
+                {
+                    // init: set after construction, only when the data has it, so the initializer's value survives
+                    set = setter.Name;
+                }
+                else if (setterPublic)
+                {
+                    canSet = true;
+                }
+                else if (setter is not null && include)
+                {
+                    set = setter.Name;
+                }
                 break;
 
-            case IFieldSymbol field when !field.IsConst && HasAttribute(field, JsonNamespace + "JsonIncludeAttribute"):
-                type = field.Type;
+            case IFieldSymbol { IsConst: false } fieldSymbol when include:
+                type = fieldSymbol.Type;
                 canRead = true;
-                canSet = !field.IsReadOnly && !field.IsRequired;
-                inInitializer = field.IsRequired;
+                if (fieldSymbol.IsRequired)
+                {
+                    inInitializer = true;
+                    isRequired = true;
+                }
+                else if (!isPublic)
+                {
+                    field = (fieldSymbol.Name, !fieldSymbol.IsReadOnly);
+                }
+                else
+                {
+                    canSet = !fieldSymbol.IsReadOnly;
+                }
                 break;
 
             default:
@@ -462,10 +512,54 @@ sealed class ModelBuilder
             CanRead = canRead && condition != 4,
             CanSet = canSet && condition != 5,
             InInitializer = inInitializer,
+            IsRequired = isRequired,
+            Accessor = get is null && set is null && field is null
+                ? null
+                : this.Accessor(symbol, type, get, condition != 5 ? set : null, field is { } f ? (f.Name, f.CanSet && condition != 5) : null),
             IgnoreCondition = condition is 2 or 3 ? condition : 0,
             IsReferenceOrNullable = type.IsReferenceType || type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T,
             Order = orderAttribute?.ConstructorArguments.FirstOrDefault().Value is int order ? order : 0
         };
+    }
+
+
+    AccessorModel Accessor(ISymbol member, ITypeSymbol type, string? get, string? set, (string, bool)? field)
+    {
+        var declaring = member.ContainingType;
+        var accessor = new AccessorModel
+        {
+            DeclaringIsValueType = declaring.IsValueType,
+            Get = get,
+            Set = set,
+            Field = field
+        };
+
+        var arguments = new List<ITypeSymbol>();
+        var parameters = new List<ITypeParameterSymbol>();
+        for (var t = declaring; t is not null; t = t.ContainingType)
+        {
+            arguments.InsertRange(0, t.TypeArguments);
+            parameters.InsertRange(0, t.OriginalDefinition.TypeParameters);
+        }
+
+        if (arguments.Count == 0)
+        {
+            accessor.DeclaringType = NameOf(declaring);
+            accessor.ValueType = NameOf(type);
+            return accessor;
+        }
+
+        var definition = member.OriginalDefinition switch
+        {
+            IPropertySymbol p => p.Type,
+            IFieldSymbol f => f.Type,
+            _ => type
+        };
+        accessor.DeclaringType = declaring.OriginalDefinition.ToDisplayString(TypeFormat);
+        accessor.ValueType = NameOf(definition);
+        accessor.TypeParameters = "<" + string.Join(", ", parameters.Select(p => p.Name)) + ">";
+        accessor.TypeArguments = "<" + string.Join(", ", arguments.Select(NameOf)) + ">";
+        return accessor;
     }
 
 
@@ -503,6 +597,11 @@ sealed class ModelBuilder
             // The constructor sets it; assigning it again after would be wasted at best
             member.ConstructorIndex = i;
             member.CanSet = false;
+            if (member.Accessor is not null)
+            {
+                member.Accessor.Set = null;
+                member.Accessor.Field = member.Accessor.Field is { } f ? (f.Name, false) : null;
+            }
             member.InInitializer = member.InInitializer && !SetsRequiredMembers(chosen) && IsRequired(type, member.ClrName);
             member.DefaultValue = DefaultLiteral(parameter);
             model.ConstructorParameters.Add(member);
@@ -573,6 +672,13 @@ sealed class ModelBuilder
                 return false;
         }
         return type.TypeArguments.OfType<INamedTypeSymbol>().All(this.IsAccessible);
+    }
+
+
+    static bool IsBcl(INamedTypeSymbol type)
+    {
+        var ns = type.ContainingNamespace?.ToDisplayString() ?? "";
+        return ns == "System" || ns.StartsWith("System.", StringComparison.Ordinal);
     }
 
 

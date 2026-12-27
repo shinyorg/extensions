@@ -93,11 +93,12 @@ static class MsgPackBuiltIns
     }
 
 
+    // MessagePack-CSharp's layout: [the local clock time stamped as UTC, offset minutes as int16] - not the UTC instant
     static void WriteDateTimeOffset(MsgPackWriter writer, DateTimeOffset value)
     {
         writer.WriteArrayHeader(2);
-        writer.WriteTimestamp(value.UtcDateTime);
-        writer.WriteInt64((long)value.Offset.TotalMinutes);
+        writer.WriteTimestamp(new DateTime(value.Ticks, DateTimeKind.Utc));
+        writer.WriteInt64((short)value.Offset.TotalMinutes);
     }
 
 
@@ -110,9 +111,9 @@ static class MsgPackBuiltIns
         if (count != 2)
             throw new SerializationFormatException($"Expected [timestamp, offset] for a DateTimeOffset, found an array of {count}.");
 
-        var utc = reader.ReadTimestamp();
+        var local = reader.ReadTimestamp();
         var offset = TimeSpan.FromMinutes(reader.ReadInt64());
-        return new DateTimeOffset(utc.Ticks + offset.Ticks, offset);
+        return new DateTimeOffset(local.Ticks, offset);
     }
 
 

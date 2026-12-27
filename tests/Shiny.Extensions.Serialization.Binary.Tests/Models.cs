@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 
 [assembly: ShinySerializable(typeof(Shiny.Extensions.Serialization.Binary.Tests.Page<Shiny.Extensions.Serialization.Binary.Tests.Person>))]
 [assembly: ShinySerializable(typeof(Shiny.Extensions.Serialization.Binary.Tests.Vendor.ForeignPayload))]
+[assembly: ShinySerializable(typeof(Shiny.Extensions.Serialization.Binary.Tests.Envelope<Shiny.Extensions.Serialization.Binary.Tests.Address>))]
 
 namespace Shiny.Extensions.Serialization.Binary.Tests;
 
@@ -225,4 +226,77 @@ public class PersonSummary
 public class Unregistered
 {
     public string Value { get; set; } = "";
+}
+
+
+/// <summary>init members with initializers: absent from the data, they keep them.</summary>
+[ShinySerializable]
+public class Settings
+{
+    public int Retries { get; init; } = 3;
+    public List<string> Tags { get; init; } = new() { "default" };
+    public string Name { get; set; } = "unnamed";
+}
+
+
+/// <summary>[JsonInclude] on non-public members, reached through generated [UnsafeAccessor]s.</summary>
+[ShinySerializable]
+public class Account
+{
+    [JsonInclude] public decimal Balance { get; private set; }
+    [JsonInclude] internal string Note { get; set; } = "";
+    [JsonInclude] public string Secret { private get; set; } = "";
+    [JsonInclude] int version;
+    [JsonInclude] readonly string stamp = "fixed";
+
+    public string Hidden { get; private set; } = "untouched";   // no [JsonInclude]: neither written nor read
+
+    public Account Deposit(decimal amount) { this.Balance += amount; return this; }
+    public Account Bump() { this.version++; return this; }
+    public int Version => this.version;
+    public string Stamp => this.stamp;
+    public string RevealSecret() => this.Secret;
+    public Account SetHidden(string value) { this.Hidden = value; return this; }
+}
+
+
+/// <summary>Inherits [JsonInclude] private members, so the accessors target the base type.</summary>
+[ShinySerializable]
+public class SavingsAccount : Account
+{
+    public double Rate { get; init; } = 0.01;
+}
+
+
+/// <summary>Generic, so its accessors sit in generic holders called with the type arguments.</summary>
+public class Envelope<T>
+{
+    public T? Body { get; init; }
+    public string Kind { get; init; } = "envelope";
+    [JsonInclude] private int sequence;
+
+    public Envelope<T> WithSequence(int value) { this.sequence = value; return this; }
+    public int Sequence => this.sequence;
+}
+
+
+/// <summary>A struct with init members: accessors take it by ref.</summary>
+[ShinySerializable]
+public struct Dimensions
+{
+    public Dimensions() { }
+    public int Width { get; init; } = 1;
+    public int Height { get; init; } = 1;
+    [JsonInclude] private int depth;
+
+    public Dimensions WithDepth(int value) { this.depth = value; return this; }
+    public int Depth => this.depth;
+}
+
+
+/// <summary>Writes only what <see cref="Constructed"/> requires.</summary>
+[ShinySerializable]
+public class OwnerOnly
+{
+    public string Owner { get; set; } = "";
 }

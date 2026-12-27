@@ -36,12 +36,13 @@ jobs:
           dotnet-version: '10.0.x'
           workloads: maui, macos
 
-    # Every tests/*.Tests project. Before Build, so a failure stops the run before anything is packed.
+    # Every tests/*.Tests project. Before Build, so a failure stops the run before anything is packed. Debug, so these
+    # builds never pack (GeneratePackageOnBuild is Release-only) - a stray 0.0.0-dev package must not reach NuGet.
     - name: Test
       run: |
         set -euo pipefail
         for project in tests/*.Tests/*.Tests.csproj; do
-          dotnet test "$project" -c Release --nologo --logger GitHubActions
+          dotnet test "$project" -c Debug --nologo --logger GitHubActions
         done
 
     - name: Build

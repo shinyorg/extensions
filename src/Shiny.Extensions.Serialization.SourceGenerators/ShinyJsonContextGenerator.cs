@@ -193,7 +193,49 @@ namespace Shiny
             return null;
 
         var fqn = typeSymbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-        return new HostInfo(fqn);
+        return new HostInfo(fqn, DeclaredTypes(typeSymbol));
+    }
+
+
+    // typeof(...) for each [JsonSerializable] type on the context, so the runtime knows which types the context owns
+    // (rather than everything it merely references). Empty - meaning "not known" - if any can't be named from here.
+    static string DeclaredTypes(INamedTypeSymbol context)
+    {
+        var types = context.GetAttributes()
+            .Where(a => a.AttributeClass?.ToDisplayString() == JsonSerializableAttributeMetadataName)
+            .Select(a => a.ConstructorArguments.Length > 0 ? a.ConstructorArguments[0].Value as ITypeSymbol : null)
+            .ToList();
+
+        var nameable = types.Count > 0 && types.All(t => t is not null && IsNameable(t));
+        if (!nameable)
+            return "";
+
+        return string.Join(", ", types
+            .Select(t => $"typeof({t!.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)})")
+            .Distinct(StringComparer.Ordinal));
+    }
+
+
+    static bool IsNameable(ITypeSymbol type) => type switch
+    {
+        IErrorTypeSymbol or ITypeParameterSymbol or IPointerTypeSymbol or IFunctionPointerTypeSymbol => false,
+        IArrayTypeSymbol array => IsNameable(array.ElementType),
+        INamedTypeSymbol named => !named.IsUnboundGenericType
+            && IsVisibleToAssembly(named)
+            && named.TypeArguments.All(IsNameable),
+        _ => false
+    };
+
+
+    static bool IsVisibleToAssembly(INamedTypeSymbol type)
+    {
+        for (var t = type; t is not null; t = t.ContainingType)
+        {
+            var visible = t.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal or Accessibility.ProtectedOrInternal;
+            if (!visible)
+                return false;
+        }
+        return true;
     }
 
 
@@ -279,7 +321,9 @@ namespace Shiny
         sb.AppendLine("    internal static void Init()");
         sb.AppendLine("    {");
         foreach (var h in hosts.GroupBy(h => h.FullyQualifiedName, StringComparer.Ordinal).Select(g => g.First()))
-            sb.AppendLine($"        global::Shiny.Json.AddContext({h.FullyQualifiedName}.Default);");
+            sb.AppendLine(h.DeclaredTypes.Length == 0
+                ? $"        global::Shiny.Json.AddContext({h.FullyQualifiedName}.Default);"
+                : $"        global::Shiny.Json.AddContext({h.FullyQualifiedName}.Default, {h.DeclaredTypes});");
         sb.AppendLine("    }");
         sb.AppendLine("}");
 
@@ -511,9 +555,16 @@ namespace Shiny
 
     readonly struct HostInfo : IEquatable<HostInfo>
     {
-        public HostInfo(string fullyQualifiedName) { FullyQualifiedName = fullyQualifiedName; }
+        public HostInfo(string fullyQualifiedName, string declaredTypes)
+        {
+            FullyQualifiedName = fullyQualifiedName;
+            DeclaredTypes = declaredTypes;
+        }
         public string FullyQualifiedName { get; }
-        public bool Equals(HostInfo other) => FullyQualifiedName == other.FullyQualifiedName;
+
+        /// <summary><c>typeof(A), typeof(B)</c>, or empty when they can't all be named.</summary>
+        public string DeclaredTypes { get; }
+        public bool Equals(HostInfo other) => FullyQualifiedName == other.FullyQualifiedName && DeclaredTypes == other.DeclaredTypes;
         public override bool Equals(object? obj) => obj is HostInfo h && Equals(h);
         public override int GetHashCode() => StringComparer.Ordinal.GetHashCode(FullyQualifiedName);
     }
