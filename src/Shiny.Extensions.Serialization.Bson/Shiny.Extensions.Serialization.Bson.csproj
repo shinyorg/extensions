@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFramework>$(BaseTargetFramework)</TargetFramework>
+        <Description>BSON binary serialization for Shiny: source-generated, zero-reflection codecs for [ShinySerializable] types, AOT and trim safe, with no third-party dependency.</Description>
+        <PackageTags>shiny serialization bson mongodb binary sourcegeneration aot</PackageTags>
+        <RootNamespace>Shiny</RootNamespace>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <!-- PrivateAssets="none": the dependency then carries the core package's analyzers (the [ShinySerializable]
+             source generator), so installing a format package alone is enough. NuGet excludes them by default. -->
+        <ProjectReference Include="..\Shiny.Extensions.Serialization\Shiny.Extensions.Serialization.csproj" PrivateAssets="none"/>
+    </ItemGroup>
+</Project>

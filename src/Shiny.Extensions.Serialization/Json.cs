@@ -7,9 +7,9 @@ namespace Shiny;
 
 
 /// <summary>
-/// Static accessor for the shared <see cref="ISerializer"/>. Contexts, custom resolvers,
-/// and option configurators registered here flow through both the static <see cref="Default"/>
-/// accessor and the DI-resolved <see cref="ISerializer"/> registered by
+/// Static accessor for the shared JSON serializer. Contexts, custom resolvers, and option
+/// configurators registered here flow through both the static <see cref="Default"/> accessor and the
+/// DI-resolved <see cref="IStringSerializer"/>/<see cref="IBinarySerializer"/> registered by
 /// <c>services.AddJsonSerialization()</c>.
 ///
 /// Source-generated module initializers (emitted for assemblies that use
@@ -24,11 +24,14 @@ public static class Json
     static readonly List<IJsonTypeInfoResolver> resolvers = new();
     static readonly List<Action<JsonSerializerOptions>> configurators = new();
     static readonly MutableResolverChain liveChain = new();
-    static ISerializer? cached;
+    static DefaultJsonSerializer? cached;
 
 
-    /// <summary>The shared serializer. Built on first access from registered resolvers and configurators.</summary>
-    public static ISerializer Default
+    /// <summary>
+    /// The shared JSON serializer: an <see cref="IStringSerializer"/> and an <see cref="IBinarySerializer"/>.
+    /// Built on first access from registered resolvers and configurators.
+    /// </summary>
+    public static DefaultJsonSerializer Default
     {
         get
         {
@@ -39,27 +42,6 @@ public static class Json
             lock (syncLock)
                 return cached ??= Build();
         }
-    }
-
-
-    /// <summary>
-    /// Replaces the shared serializer with a custom <see cref="ISerializer"/>. Rare —
-    /// most consumers should extend the built-in <see cref="Impl.DefaultJsonSerializer"/>
-    /// via <see cref="AddContext"/>/<see cref="AddResolver"/>/<see cref="Configure"/> instead.
-    ///
-    /// Once set, registered resolvers and configurators no longer apply (they would have
-    /// nowhere to attach). Call <see cref="Reset"/> to return to the default lazy-built
-    /// serializer with the registered resolvers/configurators re-applied.
-    ///
-    /// Must be called before first access to <see cref="Default"/> (or <see cref="Shiny.Stores.Default"/>/
-    /// <see cref="Shiny.Stores.Secure"/>) — consumers that captured the previous instance
-    /// in their constructor will not see the replacement.
-    /// </summary>
-    public static void SetDefault(ISerializer serializer)
-    {
-        if (serializer is null) throw new ArgumentNullException(nameof(serializer));
-        lock (syncLock)
-            cached = serializer;
     }
 
 
@@ -122,8 +104,7 @@ public static class Json
         lock (syncLock)
         {
             configurators.Add(configure);
-            if (cached is DefaultJsonSerializer dj)
-                dj.Configure(configure);
+            cached?.Configure(configure);
         }
     }
 

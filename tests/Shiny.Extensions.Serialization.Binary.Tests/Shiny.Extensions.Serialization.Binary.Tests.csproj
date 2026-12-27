@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFramework>$(BaseTargetFramework)</TargetFramework>
+        <LangVersion>preview</LangVersion>
+        <IsPackable>false</IsPackable>
+        <!-- MongoDB.Bson and MessagePack are only here to check our bytes against independent decoders -->
+        <NoWarn>$(NoWarn);NU1608</NoWarn>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="GitHubActionsTestLogger">
+            <PrivateAssets>all</PrivateAssets>
+            <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+        </PackageReference>
+        <PackageReference Include="Shouldly"/>
+        <PackageReference Include="xunit"/>
+        <PackageReference Include="xunit.runner.visualstudio">
+            <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+            <PrivateAssets>all</PrivateAssets>
+        </PackageReference>
+        <PackageReference Include="Microsoft.NET.Test.Sdk"/>
+        <PackageReference Include="Microsoft.Extensions.DependencyInjection"/>
+        <PackageReference Include="MongoDB.Bson"/>
+        <PackageReference Include="MessagePack"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\..\src\Shiny.Extensions.Serialization\Shiny.Extensions.Serialization.csproj"/>
+        <ProjectReference Include="..\..\src\Shiny.Extensions.Serialization.Cbor\Shiny.Extensions.Serialization.Cbor.csproj"/>
+        <ProjectReference Include="..\..\src\Shiny.Extensions.Serialization.MessagePack\Shiny.Extensions.Serialization.MessagePack.csproj"/>
+        <ProjectReference Include="..\..\src\Shiny.Extensions.Serialization.Bson\Shiny.Extensions.Serialization.Bson.csproj"/>
+        <ProjectReference Include="..\..\src\Shiny.Extensions.Serialization.SourceGenerators\Shiny.Extensions.Serialization.SourceGenerators.csproj"
+                          OutputItemType="Analyzer"
+                          ReferenceOutputAssembly="false"/>
+    </ItemGroup>
+</Project>

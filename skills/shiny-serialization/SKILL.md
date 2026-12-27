@@ -1,9 +1,20 @@
 ---
 name: shiny-serialization
-description: Generate and configure Shiny.Extensions.Serialization for .NET - centralized AOT-safe JSON serializer with source-generated context registration and collection wrappers
+description: Generate and configure Shiny.Extensions.Serialization for .NET - IStringSerializer/IBinarySerializer, a centralized AOT-safe JSON serializer with source-generated context registration and collection wrappers, and zero-reflection source-generated CBOR, MessagePack and BSON serializers via [ShinySerializable]
 auto_invoke: true
 triggers:
-  - ISerializer
+  - IStringSerializer
+  - IBinarySerializer
+  - ShinySerializable
+  - Shiny.Cbor
+  - Shiny.MsgPack
+  - Shiny.Bson
+  - AddCborSerialization
+  - AddMessagePackSerialization
+  - AddBsonSerialization
+  - CBOR
+  - MessagePack
+  - BSON
   - Shiny.Json
   - AddJsonSerialization
   - AddJsonContext
@@ -15,12 +26,14 @@ triggers:
 
 # Shiny Serialization Skill
 
-You are an expert in Shiny.Extensions.Serialization, a .NET library providing a centralized, AOT-safe JSON serializer with source-generated chaining of `JsonSerializerContext`s and collection wrappers.
+You are an expert in Shiny.Extensions.Serialization, a .NET library providing two serializer contracts (`IStringSerializer` and `IBinarySerializer`), a centralized AOT-safe JSON serializer with source-generated chaining of `JsonSerializerContext`s and collection wrappers, and source-generated, zero-reflection CBOR, MessagePack and BSON serializers.
 
 ## When to Use This Skill
 
 Invoke this skill when the user wants to:
-- Replace ad-hoc `JsonSerializer.Serialize/Deserialize` calls with a centralized `ISerializer`
+- Replace ad-hoc `JsonSerializer.Serialize/Deserialize` calls with a centralized `IStringSerializer`
+- Serialize to a compact binary format (CBOR, MessagePack, BSON) without reflection, for AOT/trimmed apps, wire protocols, caches or MongoDB-shaped documents
+- Inject a serializer by format (`[FromKeyedServices("cbor")] IBinarySerializer`) or choose which format is the default `IBinarySerializer`
 - Make multiple library-owned `JsonSerializerContext`s compose without manual `services.AddJsonContext(...)` calls
 - Add AOT-safe `List<T>`, `T[]`, or `IEnumerable<T>` support for a type whose element-level `JsonTypeInfo` is already source-generated (the "inline `[JsonConverter]` works, but `List<T>` throws" case)
 - Provide a static serializer accessor that's usable before DI exists (e.g. mobile cold-start through `Shiny.Stores`)
@@ -29,7 +42,18 @@ Invoke this skill when the user wants to:
 
 **Documentation**: https://shinylib.net/serialization/
 **Repository**: https://github.com/shinyorg/extensions
-**Package**: `Shiny.Extensions.Serialization`
+**Packages**: `Shiny.Extensions.Serialization` (contracts, JSON, generators), `Shiny.Extensions.Serialization.Cbor`, `Shiny.Extensions.Serialization.MessagePack`, `Shiny.Extensions.Serialization.Bson`
+
+## The two contracts
+
+There is no combined `ISerializer` (it was removed in v7, with no shim). Use:
+
+| Interface | Shape | Implemented by |
+|---|---|---|
+| `IStringSerializer` | `ContentType`; `string Serialize<T>(T)`, `Serialize(object?)`, `Serialize(object?, Type)`; `T Deserialize<T>(string)`, `object? Deserialize(string, Type)` | JSON (`Shiny.Json.Default`) |
+| `IBinarySerializer` | `ContentType`; `byte[] Serialize<T>(T)`, `Serialize(object?)`, `Serialize(object?, Type)`, `Serialize<T>(IBufferWriter<byte>, T)`; `T Deserialize<T>(ReadOnlyMemory<byte>)`, `Deserialize<T>(ReadOnlySequence<byte>)`, `object? Deserialize(ReadOnlyMemory<byte>, Type)`; `SerializeAsync`, `DeserializeAsync`, `DeserializeAsyncEnumerable` over a `Stream` | JSON (UTF-8), CBOR, MessagePack, BSON |
+
+`Serialize(object?)` uses the value's runtime type (`GetType()`, not reflection), and `Serialize<object>(x)` does the same. Codecs are looked up from generated registrations, never discovered by reflection.
 
 `Shiny.Extensions.Serialization` ships a runtime + Roslyn source generator. The runtime owns one shared `JsonSerializerOptions` whose `TypeInfoResolverChain` collects every contributed `JsonSerializerContext` and custom resolver. Primitives and common BCL value types (`string`, `bool`, numerics, `decimal`, `char`, `Guid`, `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan`, `Uri`, `byte[]` and their nullable forms) work out of the box — no context needed. Registered contexts still take precedence (via a built-in source-generated fallback), so storing a plain `string` token in `Stores.Secure` never needs a context. Only your own DTOs/collections need `[JsonSerializable]`. The generator emits `[ModuleInitializer]`s that auto-register user contexts at load time, and AOT-safe collection wrappers for opted-in types.
 
@@ -37,12 +61,14 @@ Invoke this skill when the user wants to:
 
 | API | Purpose |
 |---|---|
-| `Shiny.Json.Default` | The shared `ISerializer`. Self-bootstrapping. Returned to DI by `AddJsonSerialization()`. |
+| `Shiny.Json.Default` | The shared `DefaultJsonSerializer` (an `IStringSerializer` and an `IBinarySerializer`). Self-bootstrapping. Returned to DI by `AddJsonSerialization()`. |
 | `Shiny.Json.AddContext(JsonSerializerContext)` | Register a context into the shared chain. Called by generated module inits. |
 | `Shiny.Json.AddResolver(IJsonTypeInfoResolver)` | Register any custom resolver into the chain. |
 | `Shiny.Json.Configure(Action<JsonSerializerOptions>)` | Mutate options before the serializer is first used. |
 | `Shiny.Json.Reset()` / `Shiny.Json.CreateTestScope(...)` | Test isolation — rebuild from the registered set on next access. |
-| `services.AddJsonSerialization()` | DI: register `ISerializer` resolving to `Shiny.Json.Default`. |
+| `services.AddJsonSerialization()` | DI: register `IStringSerializer`, `IBinarySerializer` (unkeyed, unless one is already there) and keyed `"json"` `IBinarySerializer`, all resolving to `Shiny.Json.Default`. |
+| `services.AddStringSerializer(instance)` / `AddStringSerializer<T>()` | DI: replace the unkeyed `IStringSerializer` (e.g. a custom JSON setup). |
+| `services.AddBinarySerializer(key, instance, asDefault)` | DI: register a keyed `IBinarySerializer`; `asDefault: true` also makes it the unkeyed one. |
 | `services.AddJsonContext(context)` | DI shortcut: `Json.AddContext` + `AddJsonSerialization`. |
 | `services.ConfigureJsonSerializer(cfg)` | DI shortcut: `Json.Configure` + `AddJsonSerialization`. |
 | `[Shiny.ShinyJsonContext]` | On a user-declared `JsonSerializerContext` partial → generator emits a `[ModuleInitializer]` calling `Shiny.Json.AddContext`. |
@@ -79,7 +105,7 @@ The Shiny generator emits (in a hidden file):
 internal static void Init() => global::Shiny.Json.AddContext(MyAppJsonContext.Default);
 ```
 
-The context registers before `Main` runs, so the static `Shiny.Json.Default` and any DI-resolved `ISerializer` both see the types. **You do not need `services.AddJsonContext(MyAppJsonContext.Default)` anywhere.**
+The context registers before `Main` runs, so the static `Shiny.Json.Default` and any DI-resolved `IStringSerializer` both see the types. **You do not need `services.AddJsonContext(MyAppJsonContext.Default)` anywhere.**
 
 ### Adding collection support
 
@@ -116,8 +142,8 @@ Now `BoxedInt` is serialized through the inline converter (bare number, not an o
 ## DI Patterns
 
 ```csharp
-// Inject ISerializer anywhere
-public class MyService(ISerializer serializer)
+// Inject IStringSerializer anywhere
+public class MyService(IStringSerializer serializer)
 {
     public string Save(MyDto d) => serializer.Serialize(d);
     public MyDto Load(string j) => serializer.Deserialize<MyDto>(j);
@@ -149,20 +175,103 @@ Shiny.Json.AddContext(SomeOtherContext.Default);
 | `SJSON002` | Error | `[ShinyJsonInclude]` applied to an unbound generic — use a closed constructed type. |
 | `SJSON003` | Warning | `[ShinyJsonInclude]` was applied to type `T`, but no `[JsonSerializable(typeof(T))]` is declared on any `JsonSerializerContext` in this compilation. Generated collection wrappers will return `null` at runtime and serialization will throw — add the `[JsonSerializable]` to a registered context (or accept the warning if the element comes from a different assembly). |
 
-## Replacing the Serializer Wholesale
+## Binary Serializers (CBOR, MessagePack, BSON)
 
-For non-JSON payloads (MessagePack, MemoryPack, etc.), swap the whole `ISerializer`:
+Install the format packages you need, then mark root types with `[Shiny.ShinySerializable]`. The attribute is generated into your assembly (internal) **only when a format package is referenced**. Without one, `[ShinySerializable]` doesn't compile (CS0246 plus `SBIN000`, which names the packages to add), so a missing package can never silently generate nothing. Its doc comment lists the formats that are present. One attribute covers every format: the generator emits codecs for each format package the project references, plus a `[ModuleInitializer]` per format that registers them before `Main`.
 
 ```csharp
-// Simple — pre-built instance
-services.AddSerializer(new MyMessagePackSerializer());
+using System.Text.Json.Serialization;
+using Shiny;
 
-// DI-constructed
-services.AddSerializer<MyConfiguredSerializer>();
-host.Services.UseSerializer();   // call after Build() to snapshot into Shiny.Json.Default
+[ShinySerializable]
+public record Order(Guid Id, DateTimeOffset Placed, List<Line> Lines)
+{
+    public Payment? Payment { get; init; }
+    public Dictionary<int, string> Tags { get; init; } = new();
+}
+
+public record Line(string Sku, int Quantity, decimal Price);   // reached through Order, no attribute needed
+
+[JsonDerivedType(typeof(Card), "card")]
+[JsonDerivedType(typeof(Cash), "cash")]
+public abstract class Payment { }
+
+// a type you don't own, or one closed generic
+[assembly: ShinySerializable(typeof(Vendor.Payload))]
+[assembly: ShinySerializable(typeof(Page<Order>))]
 ```
 
-`UseSerializer()` mirrors `UseShinyStores()` — needed when the custom `ISerializer` takes DI dependencies.
+What the generator includes automatically: every member type reached from a root, each `[JsonDerivedType]` subtype, and `List<T>`, `IList<T>`, `ICollection<T>`, `IEnumerable<T>`, `IReadOnlyList<T>`, `IReadOnlyCollection<T>` and `T[]` of every root (so `Serialize(List<Order>)` works at the top level).
+
+Usage:
+
+```csharp
+byte[] bytes = Shiny.Cbor.Default.Serialize(order);
+var back = Shiny.MsgPack.Default.Deserialize<Order>(bytes);
+var doc = Shiny.Bson.Default.Serialize(order);
+
+// DI: each format is keyed; JSON stays the unkeyed default unless asDefault is passed
+services.AddJsonSerialization();
+services.AddCborSerialization();                         // keyed "cbor" (Shiny.Cbor.Key)
+services.AddMessagePackSerialization(asDefault: true);   // keyed "msgpack", and the unkeyed IBinarySerializer
+services.AddBsonSerialization();                         // keyed "bson"
+
+public class Sync([FromKeyedServices(MsgPack.Key)] IBinarySerializer wire, IStringSerializer json) { }
+```
+
+Without JSON, the first binary format added becomes the unkeyed `IBinarySerializer`.
+
+### What the codecs honor
+
+System.Text.Json attributes, so one model serves JSON and the binary formats:
+
+- `[JsonPropertyName]`, `[JsonPropertyOrder]`, `[JsonIgnore]` (with `Condition`: `Always`, `WhenWritingNull`, `WhenWritingDefault`), `[JsonInclude]` (fields and non-public accessors)
+- `[JsonConstructor]`. Without one: `new T()` when there's a public parameterless constructor (and always for structs), otherwise the single public constructor. Parameters bind to members by name (case-insensitive), and missing values use the parameter's default
+- `required` and `init` members (set in an object initializer), and records and record structs
+- `[JsonConverter(typeof(JsonStringEnumConverter))]` on an enum writes names, with `[JsonStringEnumMemberName]` renames. Other enums write their underlying number. `[Flags]` works
+- `[JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]` and `[JsonDerivedType(typeof(T), "name" | 1)]`, with string or integer discriminators. The discriminator may appear anywhere in the incoming map, and a concrete base without a discriminator reads as itself
+- `[JsonExtensionData]` members are skipped; other converters (`[JsonConverter]` on a member) are not applied
+
+Built-ins: every primitive, `decimal`, `char`, `string`, `byte[]`, `Guid`, `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan`, `Uri` and their nullable forms. Collections: arrays, `List`, `IList`, `ICollection`, `IEnumerable`, `IReadOnlyList`/`Collection`, `HashSet`/`ISet`/`IReadOnlySet`, `Queue`, `ObservableCollection`, `Collection`, `ReadOnlyCollection`, `Dictionary`, `IDictionary`, `IReadOnlyDictionary`, `SortedDictionary`, `ConcurrentDictionary`, `ReadOnlyDictionary`. Other generic BCL types (`Stack<T>`, immutable collections...) are `SBIN001`. Unknown members on read are skipped.
+
+### Formats
+
+| | CBOR | MessagePack | BSON |
+|---|---|---|---|
+| Static / key | `Shiny.Cbor` / `"cbor"` | `Shiny.MsgPack` / `"msgpack"` | `Shiny.Bson` / `"bson"` |
+| Content type | `application/cbor` | `application/vnd.msgpack` | `application/bson` |
+| Objects | text-keyed maps | string-keyed maps | documents |
+| Guid | tag 37 (16 bytes) | "D" string | binary subtype 4 |
+| DateTime | tag 0 (RFC 3339) | timestamp extension (-1) | UTC datetime (ms) |
+| DateTimeOffset | tag 0 with offset | `[timestamp, offsetMinutes]` | "O" string |
+| decimal | tag 4 decimal fraction | string | Decimal128 |
+| Top level | anything | anything | a document only (object or `string`-keyed dictionary); anything else throws `NotSupportedException` |
+| `DeserializeAsyncEnumerable` | top-level array | top-level array | consecutive documents in the stream |
+
+BSON specifics: `ulong` past `long.MaxValue` throws `OverflowException`. Non-string dictionary keys (integers, `char`, `bool`, `Guid`, enums) become element names. Other key types get `SBIN005`, and no BSON codec is generated for that dictionary. MessagePack follows MessagePack-CSharp's conventions, so payloads interoperate with it. BSON reads documents written by MongoDB.Bson, skipping unknown element types such as ObjectId and regex.
+
+Errors: a type with no generated codec throws `Shiny.Serialization.CodecNotRegisteredException`. Malformed, truncated or trailing data throws `Shiny.Serialization.SerializationFormatException` (a `FormatException`).
+
+### Binary diagnostics
+
+| ID | Severity | Meaning |
+|---|---|---|
+| `SBIN000` | Error | `[ShinySerializable]` is used but no format package is referenced, so the attribute doesn't exist. Add `Shiny.Extensions.Serialization.Cbor`, `.MessagePack` or `.Bson`. |
+| `SBIN001` | Error | A member's type can't be serialized (`object`, a pointer, `dynamic`, a multi-dimensional array, an unsupported BCL generic). Mark it `[JsonIgnore]` or change its type. |
+| `SBIN002` | Error | No usable constructor: add a public parameterless constructor or mark one `[JsonConstructor]`. |
+| `SBIN003` | Error | An open generic was registered. Register a closed type: `[assembly: ShinySerializable(typeof(Page<Order>))]`. |
+| `SBIN004` | Error | The type isn't accessible to generated code (it's private or nested in a private type). |
+| `SBIN005` | Warning | A BSON dictionary key type has no string form. |
+
+## Custom Serializers
+
+There is no `AddSerializer`/`UseSerializer` and no `Json.SetDefault` anymore. To plug in your own:
+
+```csharp
+services.AddStringSerializer(new MyStringSerializer());             // replaces the unkeyed IStringSerializer
+services.AddBinarySerializer("protobuf", new MyProtobufSerializer()); // keyed; asDefault: true to make it the unkeyed one
+Shiny.Stores.Serializer = new MyStringSerializer();                 // what Shiny.Stores' static stores use before DI
+```
 
 ## Tests
 
@@ -192,3 +301,5 @@ Tests touching `Shiny.Json` must share an xUnit collection (`[Collection("ShinyJ
 4. **Don't put `[ShinyJsonContext]` on a context owned by another package** — decorate types in your own code, not someone else's. For 3rd-party contexts you don't own, fall back to `services.AddJsonContext(ThirdPartyContext.Default)`.
 5. **A context's own `[JsonSourceGenerationOptions]` are honored.** A registered context that declares a naming policy, string enums, converters or ignore conditions keeps them for its types (and collections of them) — the same JSON as serializing through the context directly. Contexts that declare nothing share Shiny.Json's options as before. `Configure` applies on top of both, so it still wins; use it for settings the contexts don't declare, not to repeat them.
 6. **`Shiny.Json.Configure` runs before first use only.** Once `Default` has been touched, `JsonSerializerOptions` freezes. `Configure` calls after that mutate the same options instance and may throw on certain properties — call early or wrap in `CreateTestScope`.
+7. **Binary: mark roots, not everything.** `[ShinySerializable]` on the types you serialize at the top level is enough. Members, subtypes and the standard collections of a root come along automatically.
+8. **Binary: never hand-write codecs or reach for a reflection-based serializer** (MessagePack-CSharp's dynamic resolvers, MongoDB.Bson's class maps). The generated codecs are the AOT-safe path.

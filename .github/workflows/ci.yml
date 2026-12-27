@@ -1,0 +1,57 @@
+name: CI
+
+# Every push to main, and every pull request into it: test, then build the packages the way a release builds them,
+# without publishing. Releases come from tags - see release.yml. Toolchain pins match release.yml - bump them together.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    # Windows: Directory.Build.props only produces the net10.0-windows targets on a Windows host
+    # (SupportsWindowsTargets), and nothing here needs Xcode. A GitHub-hosted image, so a fork's PR is safe to run.
+    runs-on: windows-latest
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v7
+
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v6
+      with:
+          dotnet-version: '10.0.x'
+          workloads: maui, macos
+
+    # Every tests/*.Tests project. Before Build, so a failure stops the run before anything is packed.
+    - name: Test
+      run: |
+        set -euo pipefail
+        for project in tests/*.Tests/*.Tests.csproj; do
+          dotnet test "$project" -c Release --nologo --logger GitHubActions
+        done
+
+    - name: Build
+      run: dotnet build Build.slnf /restore -m -property:Configuration=Release
+
+    - name: Publish Artifacts
+      uses: actions/upload-artifact@v7
+      with:
+        name: nugets
+        path: |
+          src/**/bin/Release/*.nupkg
+          src/**/bin/Release/*.snupkg
+        retention-days: 5

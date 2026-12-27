@@ -9,6 +9,9 @@
             "src\\Shiny.Extensions.Reflector\\Shiny.Extensions.Reflector.csproj",
             "src\\Shiny.Extensions.Serialization.SourceGenerators\\Shiny.Extensions.Serialization.SourceGenerators.csproj",
             "src\\Shiny.Extensions.Serialization\\Shiny.Extensions.Serialization.csproj",
+            "src\\Shiny.Extensions.Serialization.Cbor\\Shiny.Extensions.Serialization.Cbor.csproj",
+            "src\\Shiny.Extensions.Serialization.MessagePack\\Shiny.Extensions.Serialization.MessagePack.csproj",
+            "src\\Shiny.Extensions.Serialization.Bson\\Shiny.Extensions.Serialization.Bson.csproj",
             "src\\Shiny.Extensions.Stores\\Shiny.Extensions.Stores.csproj"
         ]
     }

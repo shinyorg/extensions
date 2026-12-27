@@ -10,6 +10,11 @@
         <RepositoryType>git</RepositoryType>
         <RepositoryUrl>https://github.com/shinyorg/extensions</RepositoryUrl>
         <PackageProjectUrl>https://shinylib.net</PackageProjectUrl>
+        <!-- local / CI builds only - release.yml stamps the real version from the v* tag with -p:Version -->
+        <Version Condition="'$(Version)' == ''">0.0.0-dev</Version>
+
+        <CI Condition="'$(GITHUB_ACTIONS)' == 'true'">true</CI>
+        <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
 
         <MauiVersion>10.0.41</MauiVersion>
         <!-- dotnet/maui-labs backends (macOS AppKit, Linux GTK4). Experimental preview packages. -->
@@ -39,5 +44,9 @@
 
     <PropertyGroup Condition="'$(Configuration)' == 'Release'">
         <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
+        <IncludeSource>True</IncludeSource>
+        <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+        <PublishRepositoryUrl>True</PublishRepositoryUrl>
+        <EmbedUntrackedSources>True</EmbedUntrackedSources>
     </PropertyGroup>
 </Project>

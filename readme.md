@@ -92,7 +92,9 @@ namespace Sample
 3. Add the `[Service(ServiceLifetime.Singleton, "optional key")]` attribute to your classes and specify the lifetime and optional key
 
 ## Serialization
-* Centralized `ISerializer` backed by source-generated `JsonSerializerContext`s, no reflection, AOT-clean
+* Two contracts: `IStringSerializer` (text, such as JSON) and `IBinarySerializer` (bytes, buffers and streams). JSON implements both, and binary formats implement `IBinarySerializer`
+* Centralized JSON serializer backed by source-generated `JsonSerializerContext`s, no reflection, AOT-clean
+* **CBOR, MessagePack and BSON** binary serializers with source-generated, zero-reflection codecs: mark a type `[ShinySerializable]` and every referenced format gets a codec, registered by a `[ModuleInitializer]`. No runtime reflection or `Type`-based lookups on the generic path, and no third-party serializer dependency, so they are AOT and trim clean
 * `Shiny.Json` static accessor — self-bootstrapping, sibling to `Shiny.Stores` for mobile cold-start
 * Primitives and common BCL value types (`string`, `bool`, numerics, `decimal`, `char`, `Guid`, `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan`, `Uri`, `byte[]` and their nullable forms) work out of the box — no context needed. Registered contexts still take precedence
 * `[ShinyJsonContext]` on any user-declared `JsonSerializerContext` partial → source generator emits a `[ModuleInitializer]` that auto-registers it. No `services.AddJsonContext(...)` boilerplate needed
@@ -126,8 +128,44 @@ namespace Sample
 var json = Shiny.Json.Default.Serialize(new MyDto { Name = "Allan" });
 
 // DI access — same shared instance
-public class MyService(ISerializer serializer) { /* ... */ }
+public class MyService(IStringSerializer serializer) { /* ... */ }
 ```
+
+### Binary serializers (CBOR, MessagePack, BSON)
+
+1. Install one or more of `Shiny.Extensions.Serialization.Cbor`, `Shiny.Extensions.Serialization.MessagePack` and `Shiny.Extensions.Serialization.Bson`
+2. Mark your types with `[ShinySerializable]`. The attribute is generated only when a format package is referenced, so if you forget the package, the build fails instead of generating nothing. Types used as members, collections of them and their `[JsonDerivedType]` subtypes are picked up automatically. Types you don't own can be marked with `[assembly: ShinySerializable(typeof(Theirs))]`:
+   ```csharp
+   [ShinySerializable]
+   public record Order(Guid Id, DateTimeOffset Placed, List<Line> Lines)
+   {
+       public Payment? Payment { get; init; }
+   }
+
+   [JsonDerivedType(typeof(Card), "card")]
+   [JsonDerivedType(typeof(Cash), "cash")]
+   public abstract class Payment { }
+   ```
+3. Serialize. Use the static accessors, or register the formats in DI (each is keyed as `"cbor"`, `"msgpack"` or `"bson"`):
+   ```csharp
+   byte[] bytes = Shiny.Cbor.Default.Serialize(order);
+   Order back = Shiny.Cbor.Default.Deserialize<Order>(bytes);
+
+   services.AddJsonSerialization();            // the unkeyed IStringSerializer and IBinarySerializer
+   services.AddMessagePackSerialization();     // keyed "msgpack"
+   services.AddCborSerialization(asDefault: true); // keyed "cbor", and also the unkeyed IBinarySerializer
+
+   public class Sync([FromKeyedServices("msgpack")] IBinarySerializer serializer) { /* ... */ }
+   ```
+
+The codecs honor the System.Text.Json attributes you already use: `[JsonPropertyName]`, `[JsonIgnore]` (including `Condition`), `[JsonPropertyOrder]`, `[JsonInclude]`, `[JsonConstructor]`, `[JsonConverter(typeof(JsonStringEnumConverter))]` on an enum with `[JsonStringEnumMemberName]`, and `[JsonDerivedType]`/`[JsonPolymorphic]`. Records, constructor parameters (with their defaults), `required` and `init` members, structs, nested and recursive types, and lists, arrays, sets, queues and dictionaries all work.
+
+| | CBOR | MessagePack | BSON |
+|---|---|---|---|
+| Content type | `application/cbor` | `application/vnd.msgpack` | `application/bson` |
+| Standard | RFC 8949 | msgpack spec | bsonspec.org |
+| Top-level value | anything | anything | a document (an object or a string-keyed dictionary) |
+| Interop | any CBOR decoder (standard tags for Guid, dates, URIs) | MessagePack-CSharp's conventions (timestamp extension for `DateTime`) | MongoDB (UUID subtype 4, Decimal128, UTC datetime) |
 
 ## Stores
 * Cross-platform key/value store with support for
@@ -371,7 +409,10 @@ extensions on `MauiAppBuilder` in the `Shiny` namespace, and only one of the two
 | Package | Description |
 |---------|-------------|
 | `Shiny.Extensions.DependencyInjection` | Attribute-driven DI registration with source generators |
-| `Shiny.Extensions.Serialization` | Centralized AOT-safe JSON serializer + `[ShinyJsonContext]`/`[ShinyJsonInclude]` source generator |
+| `Shiny.Extensions.Serialization` | `IStringSerializer`/`IBinarySerializer`, the centralized AOT-safe JSON serializer, and the `[ShinyJsonContext]`/`[ShinyJsonInclude]`/`[ShinySerializable]` source generators |
+| `Shiny.Extensions.Serialization.Cbor` | Source-generated, zero-reflection CBOR (RFC 8949) serializer |
+| `Shiny.Extensions.Serialization.MessagePack` | Source-generated, zero-reflection MessagePack serializer |
+| `Shiny.Extensions.Serialization.Bson` | Source-generated, zero-reflection BSON serializer |
 | `Shiny.Extensions.Stores` | Cross-platform key/value store abstraction (includes Blazor WebAssembly localStorage) |
 | `Shiny.Extensions.MauiHosting` | MAUI modular hosting with `IMauiModule` and platform lifecycle hooks (includes the macOS AppKit head) |
 | `Shiny.Extensions.MauiHosting.Linux` | `IAppSupport` for the MAUI Linux GTK4 backend |

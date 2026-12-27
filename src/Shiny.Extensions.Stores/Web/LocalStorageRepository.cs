@@ -8,7 +8,7 @@ namespace Shiny.Extensions.Stores.Web;
 /// <see cref="IRepository"/> implementation backed by the browser's <c>window.localStorage</c>.
 /// Blazor WebAssembly only - requires <see cref="IJSInProcessRuntime"/>.
 /// </summary>
-public class LocalStorageRepository(IJSRuntime jsRuntime, ISerializer serializer) : IRepository
+public class LocalStorageRepository(IJSRuntime jsRuntime, IStringSerializer serializer) : IRepository
 {
     const string KeyPrefix = "shiny:repo:";
 

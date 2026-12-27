@@ -7,7 +7,7 @@ Guidance for Claude Code when working in this repository.
 **Shiny.Extensions** — a set of standalone .NET libraries (most ship as source generators) that are independent of the main Shiny client stack. Repo: `https://github.com/shinyorg/extensions`. Packages are AOT/trim-clean where possible (`IsAotCompatible` is on for shipping libraries; source generators target `netstandard2.0`).
 
 - Target framework: `net10.0` (see `Directory.Build.props`, `BaseTargetFramework`).
-- Versioning: Nerdbank.GitVersioning via `version.json`. Release branches are named `v{major}` (current branch `v5`, main/PR target `v4`).
+- Versioning: from git tags, not the repo - there is no `version.json` / Nerdbank.GitVersioning. See [Releasing](#releasing).
 - Packages are produced on `Release` builds (`GeneratePackageOnBuild`).
 
 ## Layout
@@ -68,13 +68,21 @@ Release notes live at `~/Desktop/dev/documentation/src/content/docs/<area>/relea
 
 `type` is one of `feature | enhancement | fix | chore`. Add `breaking={true}` for breaking changes. The `<RN>` component is imported at the top of each file: `import RN from '/src/components/ReleaseNote.astro';`.
 
-**Which version to use:** take the raw `version` from `version.json` (currently `5.1.0`), **minus any beta/preview suffix**. Render the heading as `Major.Minor`, adding the patch segment only when it is non-zero.
+**Which version to use:** the next release - the one that hasn't been tagged yet. Its heading is `### <Major.Minor> - TBD` (append `.Patch` only when non-zero) and it sits at the top, under `## v{major}`.
 
 **Where to put the note:**
 
-- **Beta/preview version** (still in development, not yet released):
-  - If that version's heading does **not** exist in the release notes → create a new version entry with the release date set to **`TBD`**.
-  - If it **already** exists → append the new `<RN>` line to that existing entry.
-- **Non-beta version** (a real release) that does **not** yet exist in the release notes → create a new version entry with the release date set to **today** (`2026-06-14` form → `June 14, 2026`).
+- If a `### <version> - TBD` heading exists at the top of the file → append the new `<RN>` line to it.
+- If not (the top entry already has a date, so it shipped) → create the next version's entry with the date set to **`TBD`**: bump the patch for fixes, the minor for features, and the major only when that's the planned release (currently **v7**).
+- Create the `## v{major}` group heading too if this is the first entry for a new major version.
+- When a release is tagged, its `TBD` headings (in every area that has one) get promoted to the release date (`2026-06-14` form → `June 14, 2026`).
 
-Create the `## v{major}` group heading too if this is the first entry for a new major version.
+## Releasing
+
+`main` is the only working branch (`v6` and older are left as they are). Versions come from git tags:
+
+- Push a `v7.0.0` (or `v7.0.0-beta.1`) tag on a `main` commit, or run the **Release** workflow by hand with a version (it creates the tag). `release.yml` runs every `tests/*.Tests` project, builds `Build.slnf` with `-p:Version=<tag>`, pushes every package (`.nupkg` + `.snupkg`) to NuGet (trusted publishing) and creates a GitHub release with generated notes. A `-suffix` makes both prerelease. Every package ships at the same version.
+- **CI** (`ci.yml`) tests and builds every push / PR to `main` the way a release does, and publishes nothing. Its runner and toolchain pins match `release.yml` - bump them together.
+- Both run on GitHub's `windows-latest` image: `Directory.Build.props` only produces the `-windows` targets on a Windows host, and nothing here needs Xcode.
+- `skills/` syncs to shinyorg/skills only as the last job of a release (`release.yml` calls `sync-skills.yml`), so the published skills always match a shipped version. Run **Sync Skills** by hand to re-sync without releasing.
+- Untagged builds are `0.0.0-dev` (`Directory.Build.props`).

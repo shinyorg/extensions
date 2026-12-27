@@ -11,7 +11,24 @@ public class DiTests
         services.AddJsonSerialization();
         var provider = services.BuildServiceProvider();
 
-        provider.GetRequiredService<ISerializer>().ShouldBeSameAs(Json.Default);
+        provider.GetRequiredService<IStringSerializer>().ShouldBeSameAs(Json.Default);
+        provider.GetRequiredService<IBinarySerializer>().ShouldBeSameAs(Json.Default);
+        provider.GetRequiredKeyedService<IBinarySerializer>(SerializerExtensions.JsonKey).ShouldBeSameAs(Json.Default);
+        provider.GetRequiredService<Shiny.Impl.DefaultJsonSerializer>().ShouldBeSameAs(Json.Default);
+    }
+
+
+    [Fact(DisplayName = "DI - AddStringSerializer replaces JSON as the unkeyed IStringSerializer")]
+    public void AddStringSerializer_Replaces()
+    {
+        var custom = new Shiny.Impl.DefaultJsonSerializer();
+        var provider = new ServiceCollection()
+            .AddJsonSerialization()
+            .AddStringSerializer(custom)
+            .BuildServiceProvider();
+
+        provider.GetRequiredService<IStringSerializer>().ShouldBeSameAs(custom);
+        provider.GetServices<IStringSerializer>().Count().ShouldBe(1);
     }
 
 
@@ -22,7 +39,7 @@ public class DiTests
 
         var services = new ServiceCollection();
         services.AddJsonContext(ManualSerializationContext.Default);
-        var serializer = services.BuildServiceProvider().GetRequiredService<ISerializer>();
+        var serializer = services.BuildServiceProvider().GetRequiredService<IStringSerializer>();
 
         var json = serializer.Serialize(new ManualType { Name = "Allan", Age = 99 });
         var back = serializer.Deserialize<ManualType>(json);

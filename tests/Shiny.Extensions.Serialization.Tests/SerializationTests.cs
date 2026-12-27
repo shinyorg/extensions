@@ -166,22 +166,22 @@ public class SerializationTests
     {
         var serializer = new Shiny.Impl.DefaultJsonSerializer();
         serializer.Deserialize<string>(serializer.Serialize("value")).ShouldBe("value");
-        serializer.Deserialize<double>(serializer.SerializeToUtf8Bytes(1.5)).ShouldBe(1.5);
+        serializer.Deserialize<double>(((IBinarySerializer)serializer).Serialize(1.5)).ShouldBe(1.5);
     }
 
 
     // ---------- UTF-8 byte overloads ----------
 
-    [Fact(DisplayName = "Json - SerializeToUtf8Bytes round-trips via Deserialize(ReadOnlySpan<byte>)")]
+    [Fact(DisplayName = "Json - IBinarySerializer.Serialize round-trips via Deserialize(ReadOnlyMemory<byte>)")]
     public void Utf8_RoundTrips()
     {
         var input = new AutoType { Title = "utf8" };
-        var bytes = Json.Default.SerializeToUtf8Bytes(input);
+        var bytes = ((IBinarySerializer)Json.Default).Serialize(input);
 
         bytes.ShouldNotBeNull();
         bytes.Length.ShouldBeGreaterThan(0);
 
-        var back = Json.Default.Deserialize<AutoType>(bytes.AsSpan());
+        var back = Json.Default.Deserialize<AutoType>(bytes.AsMemory());
         back.Title.ShouldBe("utf8");
     }
 
@@ -190,8 +190,8 @@ public class SerializationTests
     public void Utf8_List_RoundTrips()
     {
         var input = new List<AutoType> { new() { Title = "a" }, new() { Title = "b" } };
-        var bytes = Json.Default.SerializeToUtf8Bytes(input);
-        var back = Json.Default.Deserialize<List<AutoType>>(bytes.AsSpan());
+        var bytes = ((IBinarySerializer)Json.Default).Serialize(input);
+        var back = Json.Default.Deserialize<List<AutoType>>(bytes.AsMemory());
 
         back.Count.ShouldBe(2);
         back[1].Title.ShouldBe("b");

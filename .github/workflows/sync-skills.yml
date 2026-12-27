@@ -1,11 +1,9 @@
 name: Sync Skills
 
+# Skills only reach shinyorg/skills with a release: release.yml calls this once the packages are on NuGet, so the
+# published skills always describe a shipped version. Run it by hand to re-sync.
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - 'skills/**'
+  workflow_call:
   workflow_dispatch:
 
 jobs:
@@ -48,12 +46,13 @@ jobs:
 
           synced=0
           for skill_dir in "source/$SOURCE_DIR"/*/; do
-            [ -d "$skill_dir" ] || continue
-            skill_name=$(basename "$skill_dir")
-            echo "Syncing $skill_name -> plugins/shiny/skills/$skill_name"
-            rm -rf "${target_dir:?}/$skill_name"
-            cp -r "$skill_dir" "$target_dir/$skill_name"
-            synced=$((synced + 1))
+            if [ -d "$skill_dir" ]; then
+              skill_name=$(basename "$skill_dir")
+              echo "Syncing $skill_name -> plugins/shiny/skills/$skill_name"
+              rm -rf "${target_dir:?}/$skill_name"
+              cp -r "$skill_dir" "$target_dir/$skill_name"
+              synced=$((synced + 1))
+            fi
           done
 
           if [ "$synced" -eq 0 ]; then
@@ -72,7 +71,7 @@ jobs:
           body: |
             This PR updates the `shiny` plugin skills from the [Shiny Extensions repository](https://github.com/shinyorg/extensions).
 
-            **Source branch:** `${{ github.ref_name }}`
+            **Source ref:** `${{ github.ref_name }}`
             **Source commit:** ${{ github.sha }}
             **Triggered by:** @${{ github.actor }}
 

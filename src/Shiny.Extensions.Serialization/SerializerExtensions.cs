@@ -3,27 +3,35 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Shiny.Impl;
 
 namespace Shiny;
 
 
 public static class SerializerExtensions
 {
+    /// <summary>The DI key the JSON serializer is registered under as an <see cref="IBinarySerializer"/>.</summary>
+    public const string JsonKey = "json";
+
+
     /// <summary>
-    /// Registers <see cref="ISerializer"/> in DI, backed by the shared
-    /// <see cref="Json.Default"/> instance. Idempotent.
+    /// Registers the shared JSON serializer (<see cref="Json.Default"/>) in DI: as <see cref="DefaultJsonSerializer"/>,
+    /// as <see cref="IStringSerializer"/>, as the keyed <see cref="IBinarySerializer"/> <see cref="JsonKey"/>, and as the
+    /// unkeyed <see cref="IBinarySerializer"/> unless another binary format was made the default. Idempotent.
     /// </summary>
     public static IServiceCollection AddJsonSerialization(this IServiceCollection services)
     {
-        services.TryAddSingleton<ISerializer>(_ => Json.Default);
+        services.TryAddSingleton<DefaultJsonSerializer>(_ => Json.Default);
+        services.TryAddSingleton<IStringSerializer>(_ => Json.Default);
+        services.TryAddKeyedSingleton<IBinarySerializer>(JsonKey, (_, _) => Json.Default);
+        services.TryAddSingleton<IBinarySerializer>(_ => Json.Default);
         return services;
     }
 
 
     /// <summary>
     /// Adds a <see cref="JsonSerializerContext"/> to the shared serializer chain so its
-    /// types can be (de)serialized in an AOT-compatible way. Ensures
-    /// <see cref="ISerializer"/> is registered in DI.
+    /// types can be (de)serialized in an AOT-compatible way. Ensures the JSON serializer is registered in DI.
     /// </summary>
     public static IServiceCollection AddJsonContext(this IServiceCollection services, JsonSerializerContext context)
     {
@@ -44,53 +52,46 @@ public static class SerializerExtensions
 
 
     /// <summary>
-    /// Replaces the shared serializer with a custom <see cref="ISerializer"/> instance AND
-    /// registers it in DI. The replacement need not be JSON-based — any <see cref="ISerializer"/>
-    /// (binary, MessagePack, XML, etc.) is accepted. Rare — most consumers should extend the
-    /// built-in JSON serializer via <see cref="AddJsonContext"/>/<see cref="ConfigureJsonSerializer"/>.
-    ///
-    /// Must be called before first access to <see cref="Json.Default"/> or any consumer that
-    /// captures the serializer in its constructor (e.g. <see cref="Shiny.Stores.Default"/>).
+    /// Makes <paramref name="serializer"/> the unkeyed <see cref="IStringSerializer"/> in DI, replacing JSON. The static
+    /// stores keep their own (<c>Shiny.Stores.Serializer</c>); set it there too if they should use the same one.
     /// </summary>
-    public static IServiceCollection AddSerializer(this IServiceCollection services, ISerializer serializer)
+    public static IServiceCollection AddStringSerializer(this IServiceCollection services, IStringSerializer serializer)
     {
         if (serializer is null) throw new ArgumentNullException(nameof(serializer));
-        Json.SetDefault(serializer);
-        services.AddSingleton<ISerializer>(serializer);
+        services.Replace(ServiceDescriptor.Singleton<IStringSerializer>(serializer));
         return services;
     }
 
 
     /// <summary>
-    /// Registers <typeparamref name="TSerializer"/> as the DI <see cref="ISerializer"/> singleton.
-    /// The serializer is constructed lazily by the container so it may take constructor-injected
-    /// dependencies. Call <see cref="UseSerializer"/> after building the provider to snapshot the
-    /// resolved instance into the static <see cref="Json.Default"/> accessor.
+    /// Makes <typeparamref name="TSerializer"/>, built by the container, the unkeyed <see cref="IStringSerializer"/> in DI.
     /// </summary>
-    public static IServiceCollection AddSerializer<
+    public static IServiceCollection AddStringSerializer<
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TSerializer
     >(this IServiceCollection services)
-        where TSerializer : class, ISerializer
+        where TSerializer : class, IStringSerializer
     {
-        services.AddSingleton<ISerializer, TSerializer>();
+        services.Replace(ServiceDescriptor.Singleton<IStringSerializer, TSerializer>());
         return services;
     }
 
 
     /// <summary>
-    /// For serializers whose construction depends on the service provider: resolves the
-    /// DI-registered <see cref="ISerializer"/> and installs it as <see cref="Json.Default"/>.
-    /// Mirrors <c>UseShinyStores</c> — call after the service provider is built and before
-    /// any consumer that captures the static serializer.
-    ///
-    /// Pair with <see cref="AddSerializer{TSerializer}"/> or
-    /// <c>services.AddSingleton&lt;ISerializer, MyImpl&gt;()</c> when <c>MyImpl</c> needs
-    /// constructor-injected dependencies.
+    /// Registers <paramref name="serializer"/> as the keyed <see cref="IBinarySerializer"/> <paramref name="key"/> and,
+    /// when <paramref name="asDefault"/>, as the unkeyed one (replacing JSON or any earlier default); otherwise only
+    /// when nothing else is the unkeyed one yet.
     /// </summary>
-    public static IServiceProvider UseSerializer(this IServiceProvider services)
+    public static IServiceCollection AddBinarySerializer(this IServiceCollection services, string key, IBinarySerializer serializer, bool asDefault = false)
     {
-        var s = services.GetRequiredService<ISerializer>();
-        Json.SetDefault(s);
+        if (key is null) throw new ArgumentNullException(nameof(key));
+        if (serializer is null) throw new ArgumentNullException(nameof(serializer));
+
+        services.Replace(ServiceDescriptor.KeyedSingleton<IBinarySerializer>(key, serializer));
+        if (asDefault)
+            services.Replace(ServiceDescriptor.Singleton<IBinarySerializer>(serializer));
+        else
+            services.TryAddSingleton<IBinarySerializer>(serializer);
+
         return services;
     }
 }

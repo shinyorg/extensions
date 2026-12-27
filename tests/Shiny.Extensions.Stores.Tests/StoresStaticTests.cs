@@ -111,14 +111,14 @@ public class StoresStaticTests : IDisposable
     }
 
 
-    [Fact(DisplayName = "AddShinyStores - ISerializer is the shared Shiny.Json.Default")]
+    [Fact(DisplayName = "AddShinyStores - IStringSerializer is the shared Shiny.Json.Default")]
     public void AddShinyStoresSerializerShared()
     {
         var services = new ServiceCollection();
         services.AddShinyStores();
         var provider = services.BuildServiceProvider();
 
-        var fromDi = provider.GetRequiredService<ISerializer>();
+        var fromDi = provider.GetRequiredService<IStringSerializer>();
         fromDi.ShouldBeSameAs(Shiny.Json.Default);
     }
 

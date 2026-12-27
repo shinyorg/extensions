@@ -79,7 +79,7 @@ public static class StoreExtensions
 
 
     /// <summary>
-    /// Registers Shiny store services into DI: the shared <see cref="ISerializer"/>
+    /// Registers Shiny store services into DI: the shared <see cref="IStringSerializer"/>
     /// (<see cref="Shiny.Json.Default"/>) and keyed <see cref="IKeyValueStore"/> for
     /// <see cref="StoreKeys.Default"/> and <see cref="StoreKeys.Secure"/>. The DI
     /// registrations resolve to the same singletons that <see cref="Stores.Default"/>

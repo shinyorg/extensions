@@ -7,7 +7,7 @@ namespace Shiny.Extensions.Stores.Web;
 /// <see cref="IKeyValueStore"/> implementation backed by the browser's <c>window.localStorage</c>.
 /// Blazor WebAssembly only - requires <see cref="IJSInProcessRuntime"/>.
 /// </summary>
-public class LocalStorageKeyValueStore(IJSRuntime jsRuntime, ISerializer serializer) : IKeyValueStore
+public class LocalStorageKeyValueStore(IJSRuntime jsRuntime, IStringSerializer serializer) : IKeyValueStore
 {
     const string KeyPrefix = "shiny:kvs:settings:";
     readonly LocalStorage storage = new(jsRuntime);

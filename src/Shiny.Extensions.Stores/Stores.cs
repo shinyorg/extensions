@@ -33,13 +33,19 @@ public static class Stores
     static IKeyValueStore? secureStore;
 
     /// <summary>
-    /// The shared <see cref="ISerializer"/> used by the static platform stores and
-    /// registered into DI by <see cref="StoreExtensions.AddShinyStores"/>. Source-generated
-    /// <c>[ShinyJsonInclude]</c> module initializers populate this before <c>Main</c>.
-    /// Hand-written contexts may be added via <c>services.AddJsonContext(...)</c> or
-    /// <see cref="Shiny.Json.AddContext"/>.
+    /// The <see cref="IStringSerializer"/> the static platform stores use: the shared JSON serializer
+    /// (<see cref="Shiny.Json.Default"/>) unless replaced. Source-generated <c>[ShinyJsonContext]</c> and
+    /// <c>[ShinyJsonInclude]</c> module initializers populate it before <c>Main</c>; hand-written contexts may be
+    /// added via <c>services.AddJsonContext(...)</c> or <see cref="Shiny.Json.AddContext"/>.
+    /// Set it before the first access to <see cref="Default"/> or <see cref="Secure"/>: a store already created
+    /// keeps the serializer it was made with.
     /// </summary>
-    public static ISerializer Serializer => Shiny.Json.Default;
+    public static IStringSerializer Serializer
+    {
+        get => serializer ?? Shiny.Json.Default;
+        set => serializer = value ?? throw new ArgumentNullException(nameof(value));
+    }
+    static IStringSerializer? serializer;
 
     /// <summary>
     /// Overrides the directory used by the desktop file-backed store (<see cref="FileKeyValueStore"/>)

@@ -8,7 +8,7 @@ namespace Shiny.Extensions.Stores;
 public class SecureKeyValueStore : IKeyValueStore
 {
     readonly IKeyValueStore settingsStore;
-    readonly ISerializer serializer;
+    readonly IStringSerializer serializer;
 
 
     /// <summary>
@@ -17,7 +17,7 @@ public class SecureKeyValueStore : IKeyValueStore
     /// persist elsewhere — e.g. a <see cref="FileKeyValueStore"/> for unpackaged desktop apps, which
     /// still get DPAPI encryption layered over the file.
     /// </summary>
-    public SecureKeyValueStore(ISerializer serializer, IKeyValueStore? backingStore = null)
+    public SecureKeyValueStore(IStringSerializer serializer, IKeyValueStore? backingStore = null)
     {
         this.serializer = serializer;
         this.settingsStore = backingStore ?? new SettingsKeyValueStore(serializer) { ContainerName = "ShinySecure" };

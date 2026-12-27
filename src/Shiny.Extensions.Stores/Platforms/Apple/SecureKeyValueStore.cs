@@ -3,7 +3,7 @@ using Security;
 namespace Shiny.Extensions.Stores;
 
 
-public class SecureKeyValueStore(ISerializer serializer) : IKeyValueStore
+public class SecureKeyValueStore(IStringSerializer serializer) : IKeyValueStore
 {
     readonly object syncLock = new();
 

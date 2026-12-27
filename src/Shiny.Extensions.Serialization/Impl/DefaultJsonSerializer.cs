@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
@@ -8,7 +9,8 @@ namespace Shiny.Impl;
 
 
 /// <summary>
-/// The default <see cref="ISerializer"/>: System.Text.Json over registered, source-generated metadata.
+/// The JSON serializer: System.Text.Json over registered, source-generated metadata. It is both an
+/// <see cref="IStringSerializer"/> (JSON text) and an <see cref="IBinarySerializer"/> (UTF-8 JSON).
 /// </summary>
 /// <remarks>
 /// A registered <see cref="JsonSerializerContext"/> that declares its own options
@@ -17,7 +19,7 @@ namespace Shiny.Impl;
 /// Contexts that declare nothing share <see cref="Options"/>. Callbacks given to <see cref="Configure"/> apply to
 /// both, so an explicit configuration still wins.
 /// </remarks>
-public class DefaultJsonSerializer : ISerializer
+public class DefaultJsonSerializer : IStringSerializer, IBinarySerializer
 {
     /// <summary>
     /// The underlying <see cref="JsonSerializerOptions"/>. Production code should configure
@@ -85,6 +87,11 @@ public class DefaultJsonSerializer : ISerializer
     }
 
 
+    public string ContentType => "application/json";
+
+
+    // ---------- IStringSerializer ----------
+
     public T Deserialize<T>(string value)
     {
         var typeInfo = this.GetRequiredTypeInfo(typeof(T));
@@ -92,35 +99,93 @@ public class DefaultJsonSerializer : ISerializer
     }
 
 
+    public object? Deserialize(string value, Type type)
+    {
+        if (type is null) throw new ArgumentNullException(nameof(type));
+        return JsonSerializer.Deserialize(value, this.GetRequiredTypeInfo(type));
+    }
+
+
     public string Serialize<T>(T value)
     {
+        if (typeof(T) == typeof(object))
+            return this.Serialize((object?)value);
+
         var typeInfo = this.GetRequiredTypeInfo(typeof(T));
         return JsonSerializer.Serialize(value, typeInfo);
     }
 
 
-    // ---------- UTF-8 byte overloads (native STJ paths) ----------
+    public string Serialize(object? value)
+        => value is null ? "null" : JsonSerializer.Serialize(value, this.GetRequiredTypeInfo(value.GetType()));
 
-    public byte[] SerializeToUtf8Bytes<T>(T value)
+
+    public string Serialize(object? value, Type type)
     {
-        var typeInfo = this.GetRequiredTypeInfo(typeof(T));
-        return JsonSerializer.SerializeToUtf8Bytes(value, typeInfo);
+        if (type is null) throw new ArgumentNullException(nameof(type));
+        return JsonSerializer.Serialize(value, this.GetRequiredTypeInfo(type));
     }
 
 
-    public T Deserialize<T>(ReadOnlySpan<byte> utf8Json)
+    // ---------- IBinarySerializer (UTF-8 JSON) ----------
+    // Implemented explicitly: Serialize<T>(T) returning byte[] differs from the string one only by its return type.
+
+    byte[] IBinarySerializer.Serialize<T>(T value)
     {
-        var typeInfo = this.GetRequiredTypeInfo(typeof(T));
-        return (T)JsonSerializer.Deserialize(utf8Json, typeInfo)!;
+        if (typeof(T) == typeof(object))
+            return ((IBinarySerializer)this).Serialize((object?)value);
+
+        return JsonSerializer.SerializeToUtf8Bytes(value, this.GetRequiredTypeInfo(typeof(T)));
     }
 
 
-    // ---------- Stream overloads (native STJ paths) ----------
+    byte[] IBinarySerializer.Serialize(object? value)
+        => value is null ? "null"u8.ToArray() : JsonSerializer.SerializeToUtf8Bytes(value, this.GetRequiredTypeInfo(value.GetType()));
+
+
+    byte[] IBinarySerializer.Serialize(object? value, Type type)
+    {
+        if (type is null) throw new ArgumentNullException(nameof(type));
+        return JsonSerializer.SerializeToUtf8Bytes(value, this.GetRequiredTypeInfo(type));
+    }
+
+
+    void IBinarySerializer.Serialize<T>(IBufferWriter<byte> writer, T value)
+    {
+        if (writer is null) throw new ArgumentNullException(nameof(writer));
+        var type = typeof(T) == typeof(object) && value is not null ? value.GetType() : typeof(T);
+
+        using var json = new Utf8JsonWriter(writer);
+        JsonSerializer.Serialize(json, value, this.GetRequiredTypeInfo(type));
+    }
+
+
+    public T Deserialize<T>(ReadOnlyMemory<byte> data)
+    {
+        var typeInfo = this.GetRequiredTypeInfo(typeof(T));
+        return (T)JsonSerializer.Deserialize(data.Span, typeInfo)!;
+    }
+
+
+    public T Deserialize<T>(ReadOnlySequence<byte> data)
+    {
+        var typeInfo = this.GetRequiredTypeInfo(typeof(T));
+        var reader = new Utf8JsonReader(data);
+        return (T)JsonSerializer.Deserialize(ref reader, typeInfo)!;
+    }
+
+
+    public object? Deserialize(ReadOnlyMemory<byte> data, Type type)
+    {
+        if (type is null) throw new ArgumentNullException(nameof(type));
+        return JsonSerializer.Deserialize(data.Span, this.GetRequiredTypeInfo(type));
+    }
+
 
     public Task SerializeAsync<T>(Stream stream, T value, CancellationToken cancellationToken = default)
     {
-        var typeInfo = this.GetRequiredTypeInfo(typeof(T));
-        return JsonSerializer.SerializeAsync(stream, value, typeInfo, cancellationToken);
+        var type = typeof(T) == typeof(object) && value is not null ? value.GetType() : typeof(T);
+        return JsonSerializer.SerializeAsync(stream, value, this.GetRequiredTypeInfo(type), cancellationToken);
     }
 
 

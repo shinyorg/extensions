@@ -8,10 +8,10 @@ public class SecureKeyValueStore : IKeyValueStore
     readonly object syncLock = new();
     readonly SettingsKeyValueStore settingsStore;
     readonly AndroidKeyStore keyStore;
-    readonly ISerializer serializer;
+    readonly IStringSerializer serializer;
 
 
-    public SecureKeyValueStore(ISerializer serializer)
+    public SecureKeyValueStore(IStringSerializer serializer)
     {
         this.serializer = serializer;
         this.settingsStore = new SettingsKeyValueStore(serializer);

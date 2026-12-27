@@ -30,7 +30,7 @@ public static class RepositoryExtensions
 
         services.TryAddSingleton<IRepository>(sp => new FileSystemRepository(
             dir,
-            sp.GetRequiredService<ISerializer>(),
+            sp.GetRequiredService<IStringSerializer>(),
             sp.GetRequiredService<ILogger<FileSystemRepository>>()
         ));
         return services;

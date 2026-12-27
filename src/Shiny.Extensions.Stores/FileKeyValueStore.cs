@@ -15,23 +15,23 @@ namespace Shiny.Extensions.Stores;
 ///
 /// Primitives, <c>byte[]</c>, and enums are stored using the same type handling as the Apple
 /// <c>SettingsKeyValueStore</c>; any other type is routed through the shared
-/// <see cref="ISerializer"/>, so the caller is responsible for registering its
+/// <see cref="IStringSerializer"/>, so the caller is responsible for registering its
 /// <c>JsonTypeInfo</c> (via <c>[ShinyJsonInclude]</c>/<c>services.AddJsonContext(...)</c>) exactly
 /// as on iOS/Android.
 ///
 /// The on-disk container is a <c>Dictionary&lt;string,string&gt;</c> serialized through a local
 /// source-generated context (<see cref="FileStoreJsonContext"/>) — never through
-/// <see cref="ISerializer"/>, which has no unregistered-type fallback — keeping the store AOT/trim safe.
+/// <see cref="IStringSerializer"/>, which has no unregistered-type fallback — keeping the store AOT/trim safe.
 /// </summary>
 public class FileKeyValueStore : IKeyValueStore
 {
-    readonly ISerializer serializer;
+    readonly IStringSerializer serializer;
     readonly string filePath;
     readonly object syncLock = new();
     readonly Dictionary<string, string> values;
 
 
-    public FileKeyValueStore(string filePath, ISerializer serializer)
+    public FileKeyValueStore(string filePath, IStringSerializer serializer)
     {
         this.filePath = filePath ?? throw new ArgumentNullException(nameof(filePath));
         this.serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));

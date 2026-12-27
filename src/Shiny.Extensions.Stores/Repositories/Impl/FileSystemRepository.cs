@@ -6,14 +6,14 @@ namespace Shiny.Extensions.Stores.Repositories.Impl;
 
 public class FileSystemRepository : IRepository
 {
-    readonly ISerializer serializer;
+    readonly IStringSerializer serializer;
     readonly ILogger logger;
     readonly DirectoryInfo rootDir;
 
 
     public FileSystemRepository(
         DirectoryInfo rootDir,
-        ISerializer serializer,
+        IStringSerializer serializer,
         ILogger<FileSystemRepository> logger
     )
     {

@@ -8,6 +8,9 @@
         <PackageVersion Include="Microsoft.Extensions.AI.OpenAI" Version="10.8.3"/>
         <PackageVersion Include="Microsoft.Extensions.Logging.Debug" Version="10.0.0"/>
         <PackageVersion Include="System.Reactive" Version="7.0.0"/>
+        <PackageVersion Include="System.Formats.Cbor" Version="10.0.16"/>
+        <PackageVersion Include="MongoDB.Bson" Version="3.14.2"/>
+        <PackageVersion Include="MessagePack" Version="4.1.2"/>
     </ItemGroup>
     <ItemGroup>
         <PackageVersion Include="Microsoft.AspNetCore.Components.Web" Version="10.0.0"/>
@@ -18,7 +21,6 @@
         <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="4.7.0"/>
         <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.0"/>
         <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="4.7.0"/>
-        <PackageVersion Include="Nerdbank.GitVersioning" Version="3.9.50"/>
         <PackageVersion Include="BenchmarkDotNet" Version="0.15.8"/>
     </ItemGroup>
     <ItemGroup>

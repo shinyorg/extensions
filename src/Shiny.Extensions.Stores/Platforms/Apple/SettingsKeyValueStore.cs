@@ -1,7 +1,7 @@
 namespace Shiny.Extensions.Stores;
 
 
-public class SettingsKeyValueStore(ISerializer serializer) : IKeyValueStore
+public class SettingsKeyValueStore(IStringSerializer serializer) : IKeyValueStore
 {
     public bool IsReadOnly => false;
 

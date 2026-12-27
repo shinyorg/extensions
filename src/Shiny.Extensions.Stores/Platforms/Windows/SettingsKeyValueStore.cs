@@ -3,7 +3,7 @@ using Windows.Storage;
 namespace Shiny.Extensions.Stores;
 
 
-public class SettingsKeyValueStore(ISerializer serializer) : IKeyValueStore
+public class SettingsKeyValueStore(IStringSerializer serializer) : IKeyValueStore
 {
     public string? ContainerName { get; set; }
 
